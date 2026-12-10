@@ -30,7 +30,13 @@
       <span class="lbl">Sensors</span>
       <div id="sensor-chips" class="chips"></div>
     </div>
+    <div class="seg" title="How long the server took to fuse the last update: tracker, trust checks, threat scores and the snapshot">
+      <span class="lbl">Fusion</span>
+      <span id="fusion" class="val mono">-</span>
+    </div>
     <div class="spacer"></div>
+    <button id="privacy" class="btn" type="button" aria-pressed="false"
+            title="For screenshots and posts: hides the basemap, coordinates and aircraft near sensitive places (P)">Privacy</button>
     <button id="truth" class="btn" type="button" hidden aria-pressed="false"
             title="Simulation only: show which aircraft the simulator made fake">Sim truth</button>
     <div class="seg">
@@ -83,6 +89,19 @@
         <div id="layer-list"></div>
       </div>
       <div id="map-note" class="map-note" hidden></div>
+      <div id="privacy-badge" class="privacy-badge" hidden>Privacy mode</div>
+      <div class="hud">
+        <div id="profile" class="profile" hidden>
+          <div class="phead"><h3>Vertical profile</h3><span id="profile-count" class="hint"></span></div>
+          <svg id="profile-svg" role="img" aria-label="Altitude against range from the site for every track"></svg>
+        </div>
+        <div class="readout">
+          <span id="cursor" title="Range and bearing from the site to the mouse">RNG --  BRG --</span>
+          <span class="scale" title="Map scale"><i id="scale-bar"></i><span id="scale-text"></span></span>
+          <span id="cursor-ll" class="ll"></span>
+        </div>
+      </div>
+      <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     </section>
 
     <aside id="right" class="panel" aria-label="Inspector" hidden>

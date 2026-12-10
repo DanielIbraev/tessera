@@ -8,6 +8,10 @@ const COLOR = {
   trusted: "#42d6c2", checking: "#f2b33d", suspect: "#ff4d4d", noid: "#8d99a6",
   sensor: "#6ea8fe", zone: "#c792ea", ink: "#e9eef2", bg: "#07090b",
 };
+// One monospace for everything that is data, in the panels and on the map alike. Read
+// from the stylesheet so the two can't drift apart; the system sans is only for sentences.
+const MONO = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace";
+const mapFont = (px, weight = "") => `${weight ? weight + " " : ""}${px}px ${MONO}`;
 const STATUS = { suspect: "Spoof suspected", checking: "Checking", trusted: "Trusted", noid: "No ID" };
 const FILTERS = [
   ["all", "All"], ["suspect", "Suspect"], ["checking", "Checking"],
@@ -24,10 +28,12 @@ const EVENT_COLOR = { spoof_suspected: COLOR.suspect, cleared: COLOR.trusted, ge
 const LAYERS = [
   ["trails", "Trails", "Where each track was over the last 60 s"],
   ["leaders", "Heading lines", "Where each aircraft will be in 60 s"],
-  ["labels", "Labels", "Callsign, altitude and speed"],
-  ["rings", "Range rings", "Distance from the site"],
-  ["coverage", "Camera coverage", "Field of view and what the camera sees"],
+  ["labels", "Labels", "Full data block on tracks that need attention, callsign only on trusted ones"],
+  ["rings", "Range and bearing rings", "Distance and compass bearing from the site"],
+  ["reach", "Observed coverage", "How far each receiver has actually heard reports, by direction"],
+  ["coverage", "Camera view", "Field of view, and what the camera sees right now"],
   ["zones", "Zones", "Geofences from the site config"],
+  ["profile", "Vertical profile", "Altitude against range for every track"],
 ];
 const SENSOR_TYPES = { adsb: "ADS-B receiver", camera: "AI camera", remoteid: "Remote ID scanner" };
 const SQUAWKS = { 7500: "hijack", 7600: "radio failure", 7700: "emergency" };
@@ -60,6 +66,8 @@ const S = {
   answerKey: null, truth: false,
   history: null, historyFor: null, historyAt: 0,
   chartHover: {},         // chart key -> time under the mouse, so it survives re-renders
+  privacy: false, masks: [], buildings: null,
+  reachKey: "", reachEnts: [], selEnts: null,
 };
 
 // ---------- small helpers ----------
@@ -105,8 +113,20 @@ function truthOf(t) {
 }
 
 // Status glyphs: shape and color both carry the status, so it never rests on color alone.
-function glyph(key, size = 12) {
+function glyph(key, size = 12, drone = false) {
   const g = svg("svg", { class: `glyph g-${key}`, viewBox: "0 0 16 16", width: size, height: size, "aria-hidden": "true" });
+  if (drone) {  // a quadcopter seen from above, inside the same status frames
+    const framed = key === "suspect" || key === "noid";
+    if (key === "suspect") g.append(svg("path", { d: "M8 .8 15.2 8 8 15.2 .8 8Z", fill: "none", stroke: "currentColor", "stroke-width": 1.3 }));
+    if (key === "noid") g.append(svg("circle", { cx: 8, cy: 8, r: 7, fill: "none", stroke: "currentColor", "stroke-width": 1.3 }));
+    const k = framed ? 2.6 : 4.2;
+    g.append(svg("path", { d: `M${8 - k} ${8 - k} ${8 + k} ${8 + k}M${8 + k} ${8 - k} ${8 - k} ${8 + k}`, stroke: "currentColor", "stroke-width": 1.3 }));
+    for (const [dx, dy] of [[-k, -k], [k, -k], [k, k], [-k, k]]) {
+      g.append(svg("circle", { cx: 8 + dx, cy: 8 + dy, r: framed ? 1.4 : 2.1, "stroke-width": 1,
+        fill: key === "checking" ? "none" : "currentColor", stroke: "currentColor" }));
+    }
+    return g;
+  }
   const chevron = "M8 1.5 13.5 14 8 11 2.5 14Z";
   if (key === "trusted") g.append(svg("path", { d: chevron, fill: "currentColor" }));
   else if (key === "checking") g.append(svg("path", { d: chevron, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }));
@@ -137,6 +157,14 @@ function planeIcon(key) {
     : `<path d="${d}" fill="${COLOR[key]}" stroke="${COLOR.bg}" stroke-width="3" stroke-linejoin="round"/>`;
   return (ICONS[key] = dataUri(body));
 }
+function droneIcon(key) {
+  const id = `drone:${key}`;
+  if (ICONS[id]) return ICONS[id];
+  const c = COLOR[key], solid = key !== "checking";
+  const rotors = [[16, 16], [48, 16], [48, 48], [16, 48]].map(([x, y]) =>
+    `<circle cx="${x}" cy="${y}" r="9" fill="${solid ? c : COLOR.bg}" stroke="${solid ? COLOR.bg : c}" stroke-width="${solid ? 3 : 5}"/>`).join("");
+  return (ICONS[id] = dataUri(`<path d="M16 16 48 48M48 16 16 48" stroke="${c}" stroke-width="6"/>${rotors}`));
+}
 function markIcon(frame, sel) {
   const key = `mark:${frame}:${sel}`;
   if (ICONS[key]) return ICONS[key];
@@ -146,6 +174,20 @@ function markIcon(frame, sel) {
   if (sel) body += `<path d="M4 18V4h14M46 4h14v14M60 46v14H46M18 60H4V46" fill="none" stroke="${COLOR.ink}" stroke-width="3.5"/>`;
   return (ICONS[key] = dataUri(body || "<g/>"));
 }
+
+// Range (m) and bearing (deg) from the site to a point. Flat earth, fine within 100 km.
+function fromSite(lat, lon) {
+  const o = S.site.origin;
+  const north = (lat - o.lat) * 111320, east = (lon - o.lon) * 111320 * Math.cos(rad(o.lat));
+  return [Math.hypot(east, north), (Cesium.Math.toDegrees(Math.atan2(east, north)) + 360) % 360];
+}
+// Privacy mode hides aircraft near sensitive places (the project rule for posts).
+function maskedOut(t) {
+  if (!S.privacy) return false;
+  return S.masks.some((m) => Math.hypot((t.lat - m.lat) * 111320,
+    (t.lon - m.lon) * 111320 * Math.cos(rad(m.lat))) < m.radius_m);
+}
+const shownTracks = () => (S.snap ? S.snap.tracks.filter((t) => !maskedOut(t)) : []);
 
 // Move from (lat, lon) by `meters` toward compass `bearing`. Flat earth, fine within 50 km.
 function offsetLatLon(lat, lon, bearingDeg, meters) {
@@ -182,11 +224,13 @@ async function init() {
   if (token) {
     const base = v.imageryLayers.get(0);
     if (base) Object.assign(base, { brightness: 0.6, saturation: 0.35, contrast: 1.1 });
-    try { v.scene.primitives.add(await Cesium.createOsmBuildingsAsync()); } catch (e) { console.warn(e); }
+    try { S.buildings = v.scene.primitives.add(await Cesium.createOsmBuildingsAsync()); } catch (e) { console.warn(e); }
   }
+  S.masks = S.cfg.privacy_masks || [];
   bindMap();
   bindControls();
   setSite({ mode: S.cfg.mode, ...S.cfg.site });
+  makeSelectionOverlays();
   renderAll();
   connect();
 }
@@ -211,6 +255,7 @@ function bindMap() {
     const now = performance.now();
     if (now - last < 60) return;
     last = now;
+    showCursor(move.endPosition);
     const hit = pickId(move.endPosition);
     const onTrack = hit.kind === "trk" || hit.kind === "mark";
     v.scene.canvas.style.cursor = onTrack || hit.kind === "sensor" ? "pointer" : "";
@@ -220,7 +265,9 @@ function bindMap() {
   v.camera.percentageChanged = 0.005;
   v.camera.changed.addEventListener(() => {
     $("btn-north").querySelector("svg").style.transform = `rotate(${-Cesium.Math.toDegrees(v.camera.heading)}deg)`;
+    updateScale();
   });
+  $("map").addEventListener("mouseleave", clearCursor);
   v.trackedEntityChanged.addEventListener(() => {
     if (!v.trackedEntity && S.follow) { S.follow = false; renderInspector(); renderNote(); }
   });
@@ -241,6 +288,8 @@ function bindControls() {
       drawRings();
       restyleAll();
       renderAll();
+      if (S.snap) drawReach(S.snap.sensors || []);
+      updateScale();
     });
   }
   $("search").addEventListener("input", (e) => { S.query = e.target.value.trim().toLowerCase(); renderList(); });
@@ -310,6 +359,20 @@ function bindControls() {
     : "Basemap: OpenStreetMap. Add CESIUM_ION_TOKEN to .env for satellite imagery and 3D terrain."));
 
   $("btn-play").addEventListener("click", () => setPlayback({ paused: !(S.playback && S.playback.paused) }));
+  $("privacy").addEventListener("click", () => setPrivacy(!S.privacy));
+  const prof = $("profile-svg");
+  prof.addEventListener("click", (e) => {
+    const pt = e.target.closest("[data-id]");
+    if (pt) select("track", pt.dataset.id, { reveal: true });
+  });
+  prof.addEventListener("mousemove", (e) => {
+    const pt = e.target.closest("[data-id]");
+    const t = pt && S.snap && S.snap.tracks.find((x) => x.id === pt.dataset.id);
+    setHover(t ? t.id : null);
+    if (t) showTip(e, name(t), `${fmt("alt", t.alt_m)} at ${fmt("rng", t.range_m)}, ${STATUS[status(t)].toLowerCase()}`);
+    else $("tip").hidden = true;
+  });
+  prof.addEventListener("mouseleave", () => { $("tip").hidden = true; setHover(null); });
   if (S.cfg.has_answer_key) {
     const btn = $("truth");
     btn.hidden = false;
@@ -330,6 +393,7 @@ function bindControls() {
       else if (!$("layers").hidden) $("btn-layers").click();
       else { if (typing) e.target.blur(); select(null); }
     } else if (e.key === " " && !typing && S.playback) { e.preventDefault(); $("btn-play").click(); }
+    else if ((e.key === "p" || e.key === "P") && !typing && !e.metaKey && !e.ctrlKey) setPrivacy(!S.privacy);
     else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !typing && S.visible.length) {
       e.preventDefault();
       const i = S.sel && S.sel.kind === "track" ? S.visible.indexOf(S.sel.id) : -1;
@@ -337,7 +401,7 @@ function bindControls() {
       select("track", S.visible[j], { reveal: true });
     }
   });
-  window.addEventListener("resize", renderTimeline);
+  window.addEventListener("resize", () => { renderTimeline(); renderProfile(); updateScale(); });
 }
 
 // ---------- the site: drawn once ----------
@@ -362,7 +426,7 @@ function setSite(site) {
       edge: v.entities.add({ polyline: { positions: atGround(pts.concat([pts[0]])), width: 1.5,
         material: new Cesium.PolylineDashMaterialProperty({ color: Cesium.Color.fromCssColorString(COLOR.zone), dashLength: 10 }) } }),
       label: v.entities.add({ position: Cesium.Cartesian3.fromDegrees(c[1], c[0], S.groundHeight),
-        label: { text: `ZONE  ${g.name.toUpperCase()}`, font: "10px Menlo, monospace",
+        label: { text: `ZONE  ${g.name.toUpperCase()}`, font: mapFont(10),
           verticalOrigin: Cesium.VerticalOrigin.TOP, pixelOffset: new Cesium.Cartesian2(0, 14),
           fillColor: Cesium.Color.fromCssColorString(COLOR.zone), showBackground: true,
           backgroundColor: Cesium.Color.fromCssColorString(COLOR.bg).withAlpha(0.75),
@@ -384,7 +448,7 @@ function setSite(site) {
       position: Cesium.Cartesian3.fromDegrees(s.lon, s.lat, s.alt_m),
       billboard: { image: dataUri(`<rect x="18" y="18" width="28" height="28" fill="${COLOR.bg}" stroke="${COLOR.sensor}" stroke-width="5"/>`),
         width: 14, height: 14 },
-      label: { text: group.map((x) => x.id.toUpperCase()).join("  "), font: "10px Menlo, monospace",
+      label: { text: group.map((x) => x.id.toUpperCase()).join("  "), font: mapFont(10),
         fillColor: Cesium.Color.fromCssColorString(COLOR.sensor), showBackground: true,
         backgroundColor: Cesium.Color.fromCssColorString(COLOR.bg).withAlpha(0.75),
         horizontalOrigin: Cesium.HorizontalOrigin.LEFT, pixelOffset: new Cesium.Cartesian2(12, 0),
@@ -406,6 +470,7 @@ function setSite(site) {
         positions: atGround(arc.concat([arc[0]])) } }));
   }
   drawRings();
+  updateScale();
 }
 
 function homeView(duration) {
@@ -443,8 +508,21 @@ function drawRings() {
     S.ringEnts.push(v.entities.add({ polyline: { positions: Cesium.Cartesian3.fromDegreesArrayHeights(pts), width: 1, material: color } }));
     const [la, lo] = offsetLatLon(o.lat, o.lon, 0, r);
     S.ringEnts.push(v.entities.add({ position: Cesium.Cartesian3.fromDegrees(lo, la, S.groundHeight),
-      label: { text, font: "10px Menlo, monospace", fillColor: color.withAlpha(0.75),
+      label: { text, font: mapFont(10), fillColor: color.withAlpha(0.75),
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -3) } }));
+  }
+  // compass ticks on the outer ring: every 10 degrees, labelled every 30, so a bearing
+  // can be read straight off the map
+  const R = UNITS[S.units].rings[UNITS[S.units].rings.length - 1][0];
+  const at = (b, r) => { const [la, lo] = offsetLatLon(o.lat, o.lon, b, r); return [lo, la, S.groundHeight]; };
+  for (let b = 0; b < 360; b += 10) {
+    const major = b % 30 === 0;
+    S.ringEnts.push(v.entities.add({ polyline: { width: 1, material: color,
+      positions: Cesium.Cartesian3.fromDegreesArrayHeights([...at(b, R), ...at(b, R * (major ? 1.045 : 1.022))]) } }));
+    if (!major) continue;
+    S.ringEnts.push(v.entities.add({ position: Cesium.Cartesian3.fromDegrees(...at(b, R * 1.1)),
+      label: { text: { 0: "N", 90: "E", 180: "S", 270: "W" }[b] || String(b).padStart(3, "0"), font: mapFont(10),
+        fillColor: Cesium.Color.fromCssColorString(COLOR.ink).withAlpha(b % 90 ? 0.4 : 0.7) } }));
   }
   applyLayers();
 }
@@ -455,7 +533,221 @@ function applyLayers() {
   for (const e of S.coverageEnts) e.show = L.coverage;
   for (const z of S.zoneEnts) z.fill.show = z.edge.show = z.label.show = L.zones;
   for (const e of S.rays) e.show = L.coverage;
+  for (const e of S.reachEnts) e.show = L.reach;
   restyleAll();
+  renderProfile();
+}
+
+// ---------- map overlays ----------
+// Ground point under a screen position (ignores terrain, plenty for a readout).
+function groundAt(pos) {
+  const v = S.viewer;
+  const p = v.camera.pickEllipsoid(pos, v.scene.globe.ellipsoid);
+  return p ? Cesium.Cartographic.fromCartesian(p) : null;
+}
+const CURSOR_IDLE = "RNG --  BRG --";
+function clearCursor() { $("cursor").textContent = CURSOR_IDLE; $("cursor-ll").textContent = ""; }
+const bearingText = (deg) => `${String(Math.round(deg) % 360).padStart(3, "0")}°`;
+
+// Readout in the map corner: range and bearing from the site to the mouse, the way a
+// radar operator reads a position off the scope, plus coordinates unless privacy is on.
+function showCursor(pos) {
+  if (!S.site) return;
+  const c = groundAt(pos);
+  if (!c) { clearCursor(); return; }
+  const lat = Cesium.Math.toDegrees(c.latitude), lon = Cesium.Math.toDegrees(c.longitude);
+  const [r, b] = fromSite(lat, lon);
+  $("cursor").textContent = `RNG ${fmt("rng", r)}  BRG ${bearingText(b)}`;
+  $("cursor-ll").textContent = S.privacy ? ""
+    : `${Math.abs(lat).toFixed(5)}°${lat >= 0 ? "N" : "S"}  ${Math.abs(lon).toFixed(5)}°${lon >= 0 ? "E" : "W"}`;
+}
+
+// Scale bar: the longest 1, 2 or 5 length that fits in 120 px at the bottom of the map.
+function updateScale() {
+  const canvas = S.viewer.scene.canvas, w = canvas.clientWidth, h = canvas.clientHeight;
+  const bar = $("scale-bar"), label = $("scale-text");
+  const a = w && groundAt(new Cesium.Cartesian2(w / 2 - 50, h - 40));
+  const b = w && groundAt(new Cesium.Cartesian2(w / 2 + 50, h - 40));
+  if (!a || !b) { bar.style.width = "0"; label.textContent = ""; return; }
+  const mPerPx = new Cesium.EllipsoidGeodesic(a, b).surfaceDistance / 100;
+  const perM = UNITS[S.units].rng(1)[0], unit = UNITS[S.units].rng(0)[1];
+  const fit = 120 * mPerPx * perM;
+  const p = 10 ** Math.floor(Math.log10(fit));
+  const len = [5, 2, 1].map((m) => m * p).find((x) => x <= fit);
+  bar.style.width = `${Math.round(len / perM / mPerPx)}px`;
+  label.textContent = `${+len.toPrecision(2)} ${unit}`;
+}
+
+// For the selected track: a dashed circle of 2 sigma (where the tracker thinks it really
+// is, with about 86% confidence) and dots where it will be in 15, 30, 45 and 60 s if it
+// holds course and speed.
+const AHEAD_S = [15, 30, 45, 60];
+function selectedRec() {
+  const rec = S.sel && S.sel.kind === "track" ? S.tracks.get(S.sel.id) : null;
+  return rec && !rec.hidden ? rec : null;
+}
+function makeSelectionOverlays() {
+  const v = S.viewer;
+  const ring = v.entities.add({ show: false, polyline: { width: 1, arcType: Cesium.ArcType.NONE,
+    material: new Cesium.PolylineDashMaterialProperty({ color: Cesium.Color.fromCssColorString(COLOR.ink).withAlpha(0.8), dashLength: 8 }),
+    positions: new Cesium.CallbackProperty(() => {
+      const rec = selectedRec();
+      if (!rec) return [];
+      const frame = Cesium.Transforms.eastNorthUpToFixedFrame(deadReckon(rec, 0));
+      const r = 2 * Math.max(rec.data.sigma_m || 0, 1);
+      const pts = [];
+      for (let a = 0; a <= 360; a += 10) {
+        pts.push(Cesium.Matrix4.multiplyByPoint(frame, new Cesium.Cartesian3(r * Math.sin(rad(a)), r * Math.cos(rad(a)), 0), new Cesium.Cartesian3()));
+      }
+      return pts;
+    }, false) } });
+  const ticks = AHEAD_S.map((sec) => v.entities.add({ show: false,
+    position: new Cesium.CallbackProperty(() => { const rec = selectedRec(); return rec ? deadReckon(rec, sec) : undefined; }, false),
+    point: { pixelSize: 5, color: Cesium.Color.fromCssColorString(COLOR.bg), outlineWidth: 1.5 },
+    label: sec === 60 ? { text: "+60 s", font: mapFont(10), horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
+      pixelOffset: new Cesium.Cartesian2(8, 0), showBackground: true,
+      backgroundColor: Cesium.Color.fromCssColorString(COLOR.bg).withAlpha(0.7) } : undefined }));
+  S.selEnts = { ring, ticks };
+}
+function updateSelectionOverlays() {
+  if (!S.selEnts) return;
+  const rec = selectedRec();
+  const t = rec ? rec.data : null;
+  S.selEnts.ring.show = !!t;
+  const moving = !!t && !t.coasting && t.speed_mps > 5;
+  const color = Cesium.Color.fromCssColorString(t ? COLOR[status(t)] : COLOR.ink);
+  for (const e of S.selEnts.ticks) {
+    e.show = moving;
+    e.point.outlineColor = color;
+    if (e.label) e.label.fillColor = color;
+  }
+}
+
+// Observed coverage: for each receiver, the farthest it has actually heard a report in
+// each 10 degree slice. Real range depends on the antenna, terrain and buildings, so
+// this is measured instead of drawn as a theoretical circle. Public feeds are skipped:
+// their "range" is just how far we asked them to look.
+function drawReach(sensors) {
+  const shown = sensors.filter((s) => s.reach_m && s.reach_m.some((r) => r > 0) && !s.id.startsWith("net-"));
+  const key = JSON.stringify([S.units, shown.map((s) => [s.id, s.reach_m.map((r) => Math.round(r / 100))])]);
+  if (key === S.reachKey || !S.site) return;
+  S.reachKey = key;
+  const v = S.viewer;
+  for (const e of S.reachEnts) v.entities.remove(e);
+  S.reachEnts = [];
+  const blue = Cesium.Color.fromCssColorString(COLOR.sensor);
+  for (const s of shown) {
+    const at = (S.site.sensors || []).find((x) => x.id === s.id);
+    if (!at) continue;
+    const step = 360 / s.reach_m.length;
+    const pts = [];
+    s.reach_m.forEach((r, i) => {
+      for (const b of [i * step, (i + 1) * step]) {
+        const [la, lo] = offsetLatLon(at.lat, at.lon, b, Math.max(r, 1));
+        pts.push(lo, la);
+      }
+    });
+    const far = s.reach_m.indexOf(Math.max(...s.reach_m));
+    const [la, lo] = offsetLatLon(at.lat, at.lon, (far + 0.5) * step, s.reach_m[far]);
+    const ring = [];
+    for (let i = 0; i < pts.length; i += 2) ring.push(pts[i], pts[i + 1], S.groundHeight);
+    ring.push(pts[0], pts[1], S.groundHeight);
+    S.reachEnts.push(
+      v.entities.add({ polygon: { hierarchy: Cesium.Cartesian3.fromDegreesArray(pts), height: S.groundHeight,
+        material: blue.withAlpha(0.05) } }),
+      v.entities.add({ polyline: { width: 1, material: blue.withAlpha(0.6), positions: Cesium.Cartesian3.fromDegreesArrayHeights(ring) } }),
+      v.entities.add({ position: Cesium.Cartesian3.fromDegrees(lo, la, S.groundHeight),
+        label: { text: `${s.id.toUpperCase()}  MAX ${fmt("rng", s.reach_m[far])}`, font: mapFont(10), fillColor: blue,
+          showBackground: true, backgroundColor: Cesium.Color.fromCssColorString(COLOR.bg).withAlpha(0.75),
+          pixelOffset: new Cesium.Cartesian2(0, -12), distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 200000) } }));
+  }
+  for (const e of S.reachEnts) e.show = S.layers.reach;
+}
+
+// Privacy mode, for screenshots and posts (project rule: blur sensor locations, never
+// show live aircraft near Westover). Hides the basemap, 3D buildings and coordinates so
+// the picture can't be placed on a real map, and drops every aircraft inside the masks.
+function setPrivacy(on) {
+  S.privacy = on;
+  const v = S.viewer;
+  for (let i = 0; i < v.imageryLayers.length; i++) v.imageryLayers.get(i).show = !on;
+  if (S.buildings) S.buildings.show = !on;
+  $("privacy").setAttribute("aria-pressed", String(on));
+  $("privacy-badge").hidden = !on;
+  clearCursor();
+  restyleAll();
+  const rec = S.sel && S.sel.kind === "track" && S.tracks.get(S.sel.id);
+  if (rec && rec.hidden) select(null);
+  if (S.snap) drawRays(S.snap.bearings || []);
+  renderAll();
+}
+const alertShown = (a) => !(S.privacy && a.track_id && S.tracks.has(a.track_id) && S.tracks.get(a.track_id).hidden);
+
+// Side view: altitude against range from the site for every track, with a line to where
+// each one will be in 60 s. Shows at a glance what is low, close and descending.
+function renderProfile() {
+  const box = $("profile");
+  box.hidden = !S.layers.profile;
+  if (box.hidden || !S.snap || !S.site) return;
+  const g = $("profile-svg");
+  const W = g.clientWidth, H = g.clientHeight;
+  if (!W || !H) return;
+  g.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const U = UNITS[S.units];
+  const tracks = shownTracks();
+  const ahead = (t) => {  // range and altitude 60 s from now, holding course and speed
+    const [la, lo] = offsetLatLon(t.lat, t.lon, t.heading_deg, t.speed_mps * 60);
+    return [fromSite(la, lo)[0], t.alt_m + (t.vrate_mps || 0) * 60];
+  };
+  const outer = U.rings[U.rings.length - 1][0];
+  const [, xMax, xTicks] = niceRange([0, outer, ...tracks.map((t) => t.range_m)].map((m) => U.rng(m)[0]), 1);
+  const ground = S.site.origin.alt_m;
+  const [yMin, yMax, yTicks] = niceRange([ground, ...tracks.map((t) => t.alt_m)].map((m) => U.alt(m)[0]),
+    S.units === "aviation" ? 1000 : 300);
+  const L = 46, R = 10, T = 10, B = 16;
+  const x = (m) => L + (W - L - R) * Math.min(U.rng(m)[0] / xMax, 1.02);
+  const y = (m) => T + (H - T - B) * (1 - (U.alt(m)[0] - yMin) / (yMax - yMin));
+  const kids = [];
+  for (const v of yTicks) {
+    const yy = T + (H - T - B) * (1 - (v - yMin) / (yMax - yMin));
+    kids.push(svg("line", { class: "grid", x1: L, x2: W - R, y1: yy, y2: yy }),
+      svg("text", { x: L - 5, y: yy + 3, "text-anchor": "end" }, fmtNum(v)));
+  }
+  for (const v of xTicks) {
+    const xx = L + (W - L - R) * (v / xMax);
+    kids.push(svg("line", { class: "grid", x1: xx, x2: xx, y1: T, y2: H - B }),
+      svg("text", { x: xx, y: H - 4, "text-anchor": v === 0 ? "start" : "middle" }, fmtNum(v)));
+  }
+  kids.push(svg("text", { class: "unit", x: W - R, y: H - 4, "text-anchor": "end" }, U.rng(0)[1]),
+    svg("text", { class: "unit", x: L - 5, y: T - 1, "text-anchor": "end" }, U.alt(0)[1]),
+    svg("line", { class: "ground", x1: L, x2: W - R, y1: y(ground), y2: y(ground) }));
+  for (const t of tracks) {
+    const key = status(t);
+    const px = x(t.range_m), py = y(t.alt_m);
+    const grp = svg("g", { "data-id": t.id, class: "pt" });
+    if (!t.coasting && t.speed_mps > 5) {
+      const [r2, a2] = ahead(t);
+      grp.append(svg("line", { class: `vec s-${key}`, x1: px, y1: py, x2: x(r2), y2: y(a2) }));
+    }
+    const gl = glyph(key, 12, t.drone);
+    gl.setAttribute("x", px - 6);
+    gl.setAttribute("y", py - 6);
+    grp.append(svg("circle", { class: "hit", cx: px, cy: py, r: 9 }), gl);
+    if (selected("track", t.id) || S.hover === t.id) {
+      grp.append(svg("path", { class: "sel", d: `M${px - 9} ${py - 4}v-5h5M${px + 4} ${py - 9}h5v5M${px + 9} ${py + 4}v5h-5M${px - 4} ${py + 9}h-5v-5` }));
+    }
+    kids.push(grp);
+  }
+  g.replaceChildren(...kids);
+  $("profile-count").textContent = `${tracks.length} track${tracks.length === 1 ? "" : "s"}`;
+}
+
+function showTip(e, bold, rest) {
+  const tip = $("tip");
+  tip.replaceChildren(el("b", null, bold), document.createTextNode(`  ${rest}`));
+  tip.hidden = false;
+  tip.style.left = `${Math.min(e.clientX + 12, innerWidth - 330)}px`;
+  tip.style.top = `${e.clientY - 44}px`;
 }
 
 // ---------- live connection ----------
@@ -492,13 +784,15 @@ function onSnapshot(snap) {
     if (selected("track", id)) select(null);
   }
   drawRays(snap.bearings || []);
+  drawReach(snap.sensors || []);
   const inZone = {};
   for (const t of snap.tracks) for (const z of t.zones || []) inZone[z] = (inZone[z] || 0) + 1;
   for (const z of S.zoneEnts) {
     const n = inZone[z.name] || 0;
     z.fill.polygon.material = Cesium.Color.fromCssColorString(COLOR.zone).withAlpha(n ? 0.2 : 0.07);
-    z.label.label.text = `ZONE  ${z.name.toUpperCase()}${n ? `  ${n} INSIDE` : ""}`;
+    z.label.label.text = `ZONE  ${S.privacy ? "" : z.name.toUpperCase()}${n ? `  ${n} INSIDE` : ""}`;
   }
+  updateSelectionOverlays();
   renderAll();
   maybeFetchHistory();
 }
@@ -515,9 +809,10 @@ function upsertTrack(t) {
       billboard: {
         image: planeIcon("noid"), width: 22, height: 22,
         alignedAxis: new Cesium.CallbackProperty(() => (is2D() ? Cesium.Cartesian3.ZERO : Cesium.Cartesian3.UNIT_Z), false),
-        rotation: new Cesium.CallbackProperty(() => -rad(rec.data.heading_deg) + (is2D() ? S.viewer.camera.heading : 0), false),
+        rotation: new Cesium.CallbackProperty(() => (rec.data.drone ? 0
+          : -rad(rec.data.heading_deg) + (is2D() ? S.viewer.camera.heading : 0)), false),
       },
-      label: { font: "11px Menlo, monospace", fillColor: Cesium.Color.fromCssColorString(COLOR.ink),
+      label: { font: mapFont(11), fillColor: Cesium.Color.fromCssColorString(COLOR.ink),
         showBackground: true, backgroundColor: Cesium.Color.fromCssColorString(COLOR.bg).withAlpha(0.72),
         backgroundPadding: new Cesium.Cartesian2(5, 3), horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
         verticalOrigin: Cesium.VerticalOrigin.CENTER, pixelOffset: new Cesium.Cartesian2(17, 0),
@@ -551,22 +846,28 @@ function restyle(rec) {
   const hot = sel || S.hover === t.id;
   const color = Cesium.Color.fromCssColorString(COLOR[key]);
   const b = rec.entity.billboard;
-  b.image = planeIcon(key);
+  b.image = t.drone ? droneIcon(key) : planeIcon(key);
   b.color = Cesium.Color.WHITE.withAlpha(t.coasting ? 0.45 : 1);
   b.scale = hot ? 1.25 : 1;
   rec.mark.billboard.image = markIcon(key === "suspect" || key === "noid" ? key : "", sel);
   rec.mark.billboard.scale = hot ? 1.15 : 1;
+  // Data blocks, the way radar displays do it: the full block (altitude and speed) for
+  // anything that needs attention, just the callsign for trusted traffic.
+  const full = hot || key !== "trusted";
   rec.entity.label.show = S.layers.labels || hot;
-  rec.entity.label.text = `${name(t)}\n${fmt("alt", t.alt_m)}  ${fmt("spd", t.speed_mps)}`;
-  rec.entity.label.fillColor = key === "suspect" ? color : Cesium.Color.fromCssColorString(COLOR.ink);
+  rec.entity.label.text = full ? `${name(t)}\n${fmt("alt", t.alt_m)}  ${fmt("spd", t.speed_mps)}` : name(t);
+  rec.entity.label.fillColor = key === "suspect" ? color : Cesium.Color.fromCssColorString(full ? COLOR.ink : "#a9b4bf");
   rec.trail.show = S.layers.trails || sel;
   rec.trail.polyline.width = sel ? 2.5 : 1.5;
   rec.trail.polyline.material = color.withAlpha(sel ? 0.9 : 0.35);
   rec.leader.show = (S.layers.leaders || sel) && !t.coasting && t.speed_mps > 5;
   rec.leader.polyline.material = color.withAlpha(sel ? 0.9 : 0.5);
   rec.drop.show = sel && !is2D();
+  rec.hidden = maskedOut(t);
+  rec.entity.show = rec.mark.show = !rec.hidden;
+  if (rec.hidden) rec.trail.show = rec.leader.show = rec.drop.show = false;
 }
-function restyleAll() { for (const rec of S.tracks.values()) restyle(rec); }
+function restyleAll() { for (const rec of S.tracks.values()) restyle(rec); updateSelectionOverlays(); }
 
 // Smooth motion between updates: slide each aircraft along its velocity at the playback
 // speed. `ahead` adds seconds (the heading line looks 60 s ahead).
@@ -592,10 +893,14 @@ function drawRays(bearings) {
   const frame = Cesium.Transforms.eastNorthUpToFixedFrame(origin);
   for (const b of bearings) {
     if (b.bearing_deg == null) continue;
-    const az = rad(b.bearing_deg), elev = rad(b.elevation_deg), r = 14000;
-    const end = Cesium.Matrix4.multiplyByPoint(frame, new Cesium.Cartesian3(
+    // A camera measures direction, not distance: a matched sighting ends at the aircraft
+    // it was matched to, an unexplained one fades out along its bearing.
+    const target = b.track_id && S.tracks.get(b.track_id);
+    if (target && target.hidden) continue;
+    const az = rad(b.bearing_deg), elev = rad(b.elevation_deg), r = 6000;
+    const end = target ? target.base : Cesium.Matrix4.multiplyByPoint(frame, new Cesium.Cartesian3(
       r * Math.cos(elev) * Math.sin(az), r * Math.cos(elev) * Math.cos(az), r * Math.sin(elev)), new Cesium.Cartesian3());
-    const matched = !!b.track_id;
+    const matched = !!target;
     S.rays.push(v.entities.add({ show: S.layers.coverage, polyline: {
       positions: [origin, end], width: matched ? 1 : 1.5, arcType: Cesium.ArcType.NONE,
       material: matched ? Cesium.Color.fromCssColorString(COLOR.sensor).withAlpha(0.45)
@@ -640,7 +945,8 @@ function zoomTo(id) {
   if (!rec) return;
   const c = S.viewer.camera;
   c.flyToBoundingSphere(new Cesium.BoundingSphere(deadReckon(rec, 0), 1),
-    { offset: new Cesium.HeadingPitchRange(c.heading, is2D() ? -Math.PI / 2 : rad(-40), 14000), duration: 1.0 });
+    // drones fly low and slow, so get much closer than for an airliner
+    { offset: new Cesium.HeadingPitchRange(c.heading, is2D() ? -Math.PI / 2 : rad(-40), rec.data.drone ? 1500 : 14000), duration: 1.0 });
 }
 function toggleFollow(id) {
   const rec = S.tracks.get(id);
@@ -696,6 +1002,9 @@ function renderAll() {
   renderEvents();
   renderPlayback();
   renderNote();
+  renderProfile();
+  // the map frame turns red while anything on screen is a suspected spoof
+  $("mapwrap").classList.toggle("alarm", shownTracks().some((t) => status(t) === "suspect"));
 }
 
 function renderTop() {
@@ -703,6 +1012,7 @@ function renderTop() {
   const snap = S.snap;
   if (!snap) return;
   $("clock").textContent = `${fmtTime(snap.ts)}Z`;
+  $("fusion").textContent = snap.stats.fusion_ms != null ? `${fmtNum(snap.stats.fusion_ms, 1)} ms` : "-";
   const chips = (snap.sensors || []).map((s) => {
     const b = el("button", `chip${selected("sensor", s.id) ? " on" : ""}`);
     b.type = "button";
@@ -740,7 +1050,7 @@ function renderList() {
   }
   cols[1].textContent = `Alt ${unitOf("alt")}`;
   cols[2].textContent = `Rng ${unitOf("rng")}`;
-  const all = S.snap ? S.snap.tracks : [];
+  const all = shownTracks();
   // the filter chips are also the legend, with live counts
   const chips = FILTERS.map(([key, label]) => {
     const b = el("button", S.filter === key ? "on" : "");
@@ -774,7 +1084,7 @@ function renderList() {
     const cs = el("span", "cs", name(t));
     const truth = truthOf(t);
     if (truth) cs.append(el("span", `tag ${truth.fake ? "fake" : "real"}`, truth.fake ? "FAKE" : "REAL"));
-    const sub = [t.icao && t.icao.toUpperCase(), t.type].filter(Boolean);
+    const sub = (t.drone ? [t.type || "Remote ID"] : [t.icao && t.icao.toUpperCase(), t.type]).filter(Boolean);
     if (t.coasting) sub.push(`no update ${Math.round(t.age_s)} s`);
     who.append(cs, el("span", "sub", sub.join(" · ") || "camera only"));
     const threat = el("span", "tbar");
@@ -784,7 +1094,7 @@ function renderList() {
     fill.style.width = `${t.threat.score}%`;
     bar.append(fill);
     threat.append(bar, el("span", "v", Math.round(t.threat.score)));
-    li.append(glyph(key, 12), who, el("span", "num", fmt("alt", t.alt_m).split(" ")[0]),
+    li.append(glyph(key, 12, t.drone), who, el("span", "num", fmt("alt", t.alt_m).split(" ")[0]),
       el("span", "num", fmt("rng", t.range_m).split(" ")[0]), threat);
     return li;
   });
@@ -800,6 +1110,8 @@ function renderNote() {
   let text = "";
   if (S.playback && S.playback.paused) text = "Paused. Data time is frozen. Press space or Resume to continue.";
   else if (rec) text = `Following ${name(rec.data)}. Press Unfollow to stop.`;
+  if (S.privacy) text = `Privacy on: no basemap or coordinates, and aircraft within ${S.masks.map((m) =>
+    `${fmt("rng", m.radius_m)} of ${m.name}`).join(", ") || "sensitive places"} are hidden. Press P to turn off.${text ? " " + text : ""}`;
   note.hidden = !text;
   note.textContent = text;
 }
@@ -857,8 +1169,8 @@ function button(text, title, onClick, pressed) {
 
 function trackInspector(t) {
   const key = status(t);
-  const out = [head(glyph(key, 20), name(t),
-    [t.icao && t.icao.toUpperCase(), t.registration, t.type].filter(Boolean).join(" · ") || "No identity broadcast")];
+  const out = [head(glyph(key, 20, t.drone), name(t), t.drone ? ["Drone, Remote ID", t.type].filter(Boolean).join(" · ")
+    : [t.icao && t.icao.toUpperCase(), t.registration, t.type].filter(Boolean).join(" · ") || "No identity broadcast")];
 
   const st = el("div", `status ${key}`);
   st.append(el("b", null, STATUS[key]), el("span", null, t.coasting ? `no update for ${Math.round(t.age_s)} s`
@@ -942,8 +1254,9 @@ function trackInspector(t) {
     fmtY: (v) => fmtNum(v), readoutUnit: ` ${unitOf("alt")}`, empty: "Altitude history appears after a few seconds" })));
 
   const sq = t.squawk && SQUAWKS[+t.squawk] ? `${t.squawk} (${SQUAWKS[+t.squawk]})` : t.squawk;
-  const identity = [["Squawk", sq], ["Category", t.category], ["Seen by", t.sources.map((s) => SENSOR_TYPES[s] || s).join(", ")],
-    ["Zones", (t.zones || []).join(", ")], ["Military", t.mil ? "yes" : null], ["On ground", t.on_ground ? "yes" : null]];
+  const identity = t.drone ? [["Remote ID", t.icao], ["ID type", t.id_type], ["Aircraft", t.type]] : [];
+  identity.push(["Squawk", sq], ["Category", t.category], ["Seen by", t.sources.map((s) => SENSOR_TYPES[s] || s).join(", ")],
+    ["Zones", (t.zones || []).join(", ")], ["Military", t.mil ? "yes" : null], ["On ground", t.on_ground ? "yes" : null]);
   const truth = truthOf(t);
   if (truth) identity.push(["Simulator truth", truth.fake ? `fake (${truth.kind})` : "real aircraft"]);
   out.push(section("Identity", null, kv(identity, "kv list")));
@@ -1066,7 +1379,7 @@ function chart({ key, points, yMin, yMax, ticks, refs = [], fmtY, readoutUnit = 
 
 // ---------- events ----------
 function renderEvents() {
-  const alerts = S.snap ? S.snap.alerts : [];
+  const alerts = S.snap ? S.snap.alerts.filter(alertShown) : [];
   const label = Object.fromEntries(EVENT_KINDS);
   const rows = alerts.map((a) => {
     const go = (a.track_id && S.tracks.has(a.track_id)) || (a.kind === "unidentified" && S.cameraSensor);
@@ -1107,7 +1420,7 @@ function renderTimeline() {
   }
   const lane = Object.fromEntries(EVENT_KINDS.map(([k], i) => [k, i]));
   const tip = $("tip");
-  for (const a of S.snap.alerts) {
+  for (const a of S.snap.alerts.filter(alertShown)) {
     if (now - a.ts > TIMELINE_MS || !(a.kind in lane)) continue;
     const yc = 2 + laneH * (lane[a.kind] + 0.5);
     const mark = svg("rect", { class: "ev", x: x(a.ts) - 2, y: yc - 6, width: 4, height: 12, fill: EVENT_COLOR[a.kind] });
