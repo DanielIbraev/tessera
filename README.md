@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/tessera-logo.svg">
+  <img src="docs/brand/tessera-logo-black.svg" alt="Tessera" width="260">
+</picture>
+
 # Tessera
 
 Open-source airspace awareness from cheap sensors. Raspberry Pi nodes around a college
@@ -65,7 +70,7 @@ Pi nodes (ADS-B, camera, Remote ID) --MQTT--> ingest --> TimescaleDB
 cp .env.example .env        # fill in your own values
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # 70 tests, about 40 seconds
+python -m pytest            # 76 tests, about 30 seconds
 ```
 
 See it run, no hardware needed, then open http://127.0.0.1:8000:
@@ -112,8 +117,9 @@ python -m server.trust.evaluate --seeds 5   # re-run the simulation study and fi
 | `server/fusion/threat.py` | Explainable 0-100 threat score: geofence, low and slow, loitering, no ID, low trust |
 | `server/pipeline.py` | Tracker + trust + threat in one place; produces the map snapshot and alerts |
 | `server/run.py` | Starts the pipeline and web map from the simulator, a recording, or live MQTT |
-| `server/api/app.py` | FastAPI: serves the map, pushes snapshots over a WebSocket twice a second |
-| `web/` | CesiumJS map: trust-colored aircraft, trails, camera view, geofences, alerts, "why" panel |
+| `server/playback.py` | Pausable data clock for the simulator and replays (1× to 30×) |
+| `server/api/app.py` | FastAPI: serves the console, pushes snapshots over a WebSocket twice a second, track history and playback endpoints |
+| `web/` | The console: CesiumJS map, track list, inspector with trust and altitude history, event timeline. Every element is listed in [docs/interface.md](docs/interface.md) |
 | `server/ingest/adsb_feed.py` | Polls the free adsb.lol / adsb.fi feeds; publishes to MQTT or records to file |
 | `server/ingest/to_db.py` | MQTT to TimescaleDB in batches; exports back to JSON Lines |
 | `server/ingest/sample.py` | Scrubs a recording for publishing (no military, nothing near Westover) |

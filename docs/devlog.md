@@ -30,3 +30,16 @@ Three lines per session: what I built, what broke, any number I measured.
   aircraft. Calibration CLI on a simulated recording: 6.1° to 0.16° median error.
   Pipeline on two simulated days: 1 false alert, 8/8 loud ghosts and 6/8 power-matched
   ghosts caught.
+
+## 2026-12-10 (4)
+- Built: logo and wordmark; the console rebuilt in three columns (track list, map,
+  inspector) with an event timeline, status shown by shape as well as color, range rings,
+  heading lines, layers menu, 2D/3D, units switch. Server side: per-sensor health and
+  message rates, 5 min trust and altitude history per track, a pausable playback clock,
+  threat reasons with their points. 76 tests.
+- Broke: grid panels jumped columns when one was hidden (pinned each to its column); the
+  timeline SVG overflowed the footer; the message-rate line dipped at the end because the
+  newest 5 s bucket was still filling; Esc on a layer checkbox tried to clear it instead of
+  closing the menu.
+- Measured: every control click-tested against the simulator; 10× playback ran 26 s of
+  data in 3 s of wall time (short of 30 s because the map only gets a snapshot every half second).

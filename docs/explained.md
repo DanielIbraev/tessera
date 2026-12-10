@@ -74,39 +74,55 @@ All of this happens in under a second.
 
 ## What you see on screen
 
-Top bar, left to right: the mode (SIM for the simulator, REPLAY for a recording, LIVE for
-the real sensors), how many planes are being tracked, how many are suspected fakes,
-messages per second, whether the camera is calibrated, whether the signal-strength check
-is on, the clock (UTC), and a green dot when the map is connected.
+The screen is one dark console in three columns with a strip along the bottom. Color only
+ever means status: teal is trusted, amber is still checking, red is a suspected fake, gray
+means the thing has no ID. Every element is either live data or a button that does
+something; [docs/interface.md](interface.md) lists them all.
 
-The map:
+Top bar: the logo, where the data comes from (Simulation, Replay or Live), the data clock
+in UTC, one chip per sensor showing whether it's alive and how many messages a second it
+sends, the unit switch (feet and knots, or meters and km/h), and the connection light.
+Click a sensor chip to see its message rate over the last five minutes and, for the
+camera, how well it calibrated itself.
 
-- Each plane is a small airplane icon pointing where it's heading: green means trusted,
-  yellow means still checking, red means suspected fake. Faded means no update for a while.
-- Behind each plane is a trail of its last minute, plus a thin line down to the ground so
-  you can judge height.
-- The blue wedge on the ground is the camera's field of view.
-- The yellow box is a geofence (for example the athletic fields). Anything entering it
-  raises an alert.
-- An orange dashed line from the camera means the camera sees something that no broadcast
-  explains: a drone without Remote ID, a bird, or the real plane behind a faked position.
+Left column: the track list. The chips at the top (All, Suspect, Checking, Trusted, No ID,
+In zone) show how many planes are in each group and filter the list when you click them.
+Each row shows the status symbol, callsign, altitude, distance from campus and a threat
+score from 0 to 100. Click a column header to sort by it.
 
-The right side:
+Middle: the map.
 
-- The track list, most interesting first. Each row shows the trust badge (✓ 98%, ? 80%,
-  ! <1%), the callsign, type, altitude, speed and heading, and a small bar for the threat
-  score (0 to 100). The threat score adds points for being inside the geofence, flying low
-  and slow, circling, having no ID, or having low trust.
-- The alerts feed, newest first: "TSR215 may be spoofed (1% genuine; signal strength -5.1,
-  altitude -3.0)". Clicking an alert selects that plane.
+- Each plane is a chevron pointing where it's heading. Trusted planes are a solid teal
+  chevron, planes still being checked are an amber outline, suspected fakes sit inside a
+  red diamond, and anything without an ID sits inside a gray circle. Shape and color both
+  carry the status, so it still reads for colorblind people.
+- Behind each plane is its last minute of trail; in front, a thin line showing where it
+  will be in a minute.
+- Rings around campus mark 2, 5, 10 and 20 nautical miles.
+- The blue wedge is the camera's field of view. A blue line from the camera means it sees
+  a plane and matched it; an amber dashed line means it sees something no broadcast
+  explains (a drone without Remote ID, a bird, or the real plane behind a faked position).
+- The violet dashed box is a geofence. It lights up and shows a count when something is
+  inside.
+- Buttons on the right: back to campus, north-up, switch between 3D and flat 2D, and a
+  Layers menu to turn any of the above on or off.
 
-Click any plane to open its card: altitude, speed, heading, climb rate, position accuracy,
-and a "why" bar for each trust check. Bars to the right (blue) are evidence it's real, bars
-to the left (orange) are evidence it's fake. This is what you point at in an interview:
-the system doesn't just say "fake", it shows which measurements disagree.
+Right column (opens when you click a plane): its altitude, speed, heading, climb rate and
+distance; a chart of its trust score over the last five minutes; a bar for each trust
+check; the threat reasons with the points each one adds; an altitude chart; and its
+identity (squawk code, which sensors see it, which zones it's in). The trust bars are what
+you point at in an interview. Bars to the right are evidence the plane is real, bars to the
+left are evidence it's fake, so the system shows which measurements disagree instead of
+just saying "fake". Follow keeps the map on that plane.
 
-In the simulator there's also an Answer key button. It labels which planes were the
+Bottom strip: the last fifteen minutes of alerts on a timeline (one lane each for spoofs,
+cleared alerts, zone entries and unknown objects) and the same alerts as a list. Click
+either to jump to that plane. In the simulator and in replays there's also Pause and a
+speed control (1× up to 30×), and a Sim truth button that tags the planes that were the
 injected fakes, so you can see what the system caught and what it missed.
+
+The logo is four square tiles arranged as a diamond, a small mosaic, with the top tile
+left hollow: the one being checked. Files are in docs/brand.
 
 ## Three ways to run it
 

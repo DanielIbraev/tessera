@@ -1,0 +1,106 @@
+# The console, element by element
+
+Every element on the screen is either driven by real data or does something when you use
+it. If you can't find an element in this table, it shouldn't be on the screen. Data comes
+from the snapshot the server pushes over the WebSocket twice a second (`/ws`), unless the
+row names a REST endpoint.
+
+Colors mean status and nothing else: teal is trusted, amber is checking, red is suspected
+spoof, gray is no ID, blue is a sensor, violet is a zone. Status is also carried by shape,
+so it never rests on color alone:
+
+| Status | Rule (P = trust engine's probability the track is genuine) | Symbol |
+| --- | --- | --- |
+| Trusted | P of 90% or more | filled chevron |
+| Checking | P between 10% and 90% | outlined chevron |
+| Suspect | P under 10%, or the trust engine raised an alert | chevron inside a diamond |
+| No ID | no broadcast ID, so nothing to check (camera-only or anonymous) | chevron inside a circle |
+
+## Top bar
+
+| Element | What drives it | What it does |
+| --- | --- | --- |
+| Logo | static | nothing |
+| Source | `mode` from `/api/config`: Simulation, Replay or Live | nothing |
+| Data time | snapshot `ts`, in UTC | nothing. It freezes when playback is paused |
+| Sensor chips | snapshot `sensors`: one chip per sensor with status dot and messages per second over the last 30 s. Live means a message in the last 10 s, stale under 60 s, offline after that, "not heard" if never | click opens that sensor in the inspector |
+| Sim truth | only shown in Simulation | toggles a FAKE tag on the injected spoofs, from `/api/answer-key`, so you can check what the trust layer caught |
+| FT · KT / M · KM/H | your choice, saved in the browser | switches every altitude, speed, range and the range rings |
+| Connection | WebSocket state | nothing. Says Offline and retries every 2 s if the link drops |
+
+## Track list (left)
+
+| Element | What drives it | What it does |
+| --- | --- | --- |
+| Count | tracks shown / all tracks | nothing |
+| Search | your text, matched against callsign, ICAO hex and aircraft type | filters the list. Press `/` to jump here |
+| Filter chips | count of tracks in each status, plus In zone (inside any geofence). They double as the legend | click to show only that group |
+| Column headers | Track, Alt, Rng (range from the site), Threat | click to sort; click again to flip the order |
+| Row | glyph, callsign, ICAO or type, altitude, range, threat bar and score (0 to 100) | hover highlights it on the map; click selects it. Arrow keys move the selection |
+
+## Map (center)
+
+| Element | What drives it | What it does |
+| --- | --- | --- |
+| Aircraft symbol | position, heading and status of each track, moved forward smoothly between snapshots | hover shows callsign, altitude and speed; click selects |
+| Corner brackets | the selected track | nothing |
+| Label | callsign, altitude, ground speed | toggle in Layers |
+| Trail | the track's last 60 s | toggle in Layers |
+| Heading line | where the aircraft will be in 60 s at its current speed and heading | toggle in Layers |
+| Drop line (3D only) | the selected track's height above the ground | nothing |
+| Range rings | distance from the site origin: 2, 5, 10, 20 nm (or 5, 10, 20, 40 km) | toggle in Layers |
+| Sensor marker | sensor positions from `config/site.json` | click opens that sensor |
+| Camera wedge | the camera's calibrated aim and field of view | toggle in Layers |
+| Blue ray | the camera saw something and matched it to a track | nothing |
+| Amber dashed ray | the camera saw something no broadcast explains | nothing |
+| Zone | geofences from the site config. The fill brightens and the label shows a count while tracks are inside | toggle in Layers |
+| Home button | the site origin | flies back to the default view |
+| North button | camera heading; the arrow rotates with the map | turns the map back to north-up |
+| 3D / 2D button | current scene mode | switches between the tilted 3D view and a flat 2D map |
+| Layers button | your choices, saved in the browser | opens the list of toggles above |
+| Note at top | shows only while paused or following a track | tells you how to resume or unfollow |
+| Cesium logo and Data attribution | required by the Cesium and OpenStreetMap terms | opens the credits |
+
+## Inspector (right, opens on select)
+
+For a track:
+
+| Section | What drives it | What it does |
+| --- | --- | --- |
+| Header | callsign, ICAO, status strip with trust percentage | × or Esc closes it |
+| Follow / Zoom to | the selected track | Follow keeps the camera on it until you press Unfollow; Zoom flies to it once |
+| Kinematics | altitude, ground speed, heading, vertical rate, range and bearing from the site, position accuracy, time since the last update | nothing |
+| Trust chart | `GET /api/tracks/{id}/history`, sampled every 2 s of data time for 5 min, with lines at 10% and 90% | hover reads off the value at any time |
+| Trust checks | the four evidence scores (signal strength, movement, altitude, camera). Bars to the right support "real", bars to the left point to spoof, "n/a" when a check had nothing to compare | hover explains the check |
+| Threat | each reason with the points it adds; they sum to the score | nothing |
+| Altitude chart | same history endpoint | hover reads off the value |
+| Identity | emitter category, squawk (7500, 7600 and 7700 are spelled out), which sensors see it, which zones it's in, and the sim truth when that's on | nothing |
+
+For a sensor:
+
+| Section | What drives it |
+| --- | --- |
+| Status strip | live / stale / offline / not heard and time since the last message |
+| Messages chart | messages per second in 5 s buckets over 5 min |
+| Totals | messages since start, and the rate over the last 30 s |
+| Camera only | objects in the latest frame, how many matched a track, how many are unidentified; calibration aim, tilt, field of view, median error and pairs used |
+| Receiver only | aircraft heard right now, whether the signal-strength check is on, and a note when the data comes from a public feed instead of our own antenna |
+| Remote ID only | drones heard right now |
+
+## Bottom strip
+
+| Element | What drives it | What it does |
+| --- | --- | --- |
+| Pause / Resume | `POST /api/playback` (Simulation and Replay only; hidden in Live) | freezes or resumes data time on the server. Space bar does the same |
+| 1× 2× 5× 10× 30× | same endpoint | sets the playback speed |
+| Events timeline | alerts from the last 15 minutes, one lane each for spoof, cleared, zone and unknown | hover shows the alert; click opens the track, or the camera for an unknown object |
+| Event log | the same alerts as text, newest first | click opens the track or the camera |
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| `/` | focus search |
+| ↑ / ↓ | select the previous or next track in the list |
+| Esc | clear the search text, then close the layers menu, then clear the selection |
+| Space | pause or resume playback |
