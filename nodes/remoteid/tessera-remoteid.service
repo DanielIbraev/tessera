@@ -1,0 +1,31 @@
+# systemd unit for the Remote ID node. The ESP32-S3 plugs into this Pi's USB port and
+# passes on the drone Remote ID broadcasts it hears; the bridge publishes them to MQTT.
+# Install on the Remote ID Pi with:
+#   sudo usermod -aG dialout pi      # lets user pi read the ESP32's serial port
+#   sudo cp nodes/remoteid/tessera-remoteid.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now tessera-remoteid
+# Logs: journalctl -u tessera-remoteid -f
+# If the ESP32 shows up as /dev/ttyUSB0 instead of /dev/ttyACM0 (check: ls /dev/ttyACM* /dev/ttyUSB*),
+# change --port below, then: sudo systemctl daemon-reload && sudo systemctl restart tessera-remoteid
+#
+# Receive only: the ESP32 only listens. The one thing this service sends is JSON to our
+# own MQTT broker over the normal network.
+
+[Unit]
+Description=Tessera Remote ID bridge (ESP32-S3 over USB serial -> MQTT)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/tessera
+# MQTT_HOST, MQTT_PORT, MQTT_USER, MQTT_PASSWORD come from here. Never commit .env.
+EnvironmentFile=/home/pi/tessera/.env
+# -u: print logs straight away instead of buffering them.
+ExecStart=/home/pi/tessera/.venv/bin/python -u -m nodes.remoteid.bridge --port /dev/ttyACM0 --sensor-id rid-1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
