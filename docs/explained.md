@@ -29,7 +29,7 @@ It does four checks:
 | --- | --- | --- |
 | Pi 1 + radio stick + antenna | Hears plane broadcasts on 1090 MHz, and how loud each one is | The ears |
 | Pi 2 + Raspberry Pi AI Camera | Watches one patch of sky; a chip inside the camera spots airplanes and reports only their pixel position, never the picture | The eyes |
-| ESP32 board | Listens for drone Remote ID broadcasts (Bluetooth and Wi-Fi) | Drone ears |
+| ESP32 board | Listens for drone Remote ID broadcasts (Bluetooth and Wi-Fi) and passes the raw bytes over USB to a Pi, which decodes them | Drone ears |
 | Your laptop | Runs the message hub, the database, the tracking and trust code, and the map | The brain |
 
 All of them talk over Wi-Fi. Tailscale (free) puts them on one private network, so the Pis
@@ -72,6 +72,31 @@ GitHub, because it holds exact sensor locations.
 
 All of this happens in under a second.
 
+## Drones and Remote ID
+
+Since 2023 almost every drone flying in the US has to broadcast Remote ID: a short
+message over Bluetooth or Wi-Fi, a few times a second, with its serial number, position,
+height and speed. Phones can read it. Tessera's ESP32 listens for those messages and
+nothing else. It never connects to anything and never sends a packet. Each message goes
+over USB to a Pi as raw bytes. Python there decodes it (`nodes/remoteid/odid.py`, written
+from the ASTM F3411 standard), pairs the serial number with the position, and publishes
+it like any other detection.
+
+The broadcast also includes where the pilot is standing. Tessera skips that part on
+purpose: the project tracks aircraft, not people.
+
+A drone is checked the same way as a plane. A broadcast saying "I'm at 60 m over the
+athletic fields" should line up with what the camera sees. If the camera sees nothing
+there, trust drops. That catches a fake Remote ID broadcast, which anyone can make with a
+phone app. Drones get their own camera model (a drone is tiny, so the camera only spots
+it within a few hundred meters) and skip the altitude cross-check, which compares a plane
+with its neighbors and makes no sense for a drone at 60 m.
+
+The simulator flies four drones: a survey drone mowing the lawn over the fields (Bluetooth,
+real), a fixed-wing passing a kilometer east (Wi-Fi, real), a dark drone with no Remote ID
+that only the camera sees, and a fake broadcast with no drone behind it. The fake one is
+flagged about 19 seconds after it appears.
+
 ## What you see on screen
 
 The screen is one dark console in three columns with a strip along the bottom. Color only
@@ -81,7 +106,9 @@ something; [docs/interface.md](interface.md) lists them all.
 
 Top bar: the logo, where the data comes from (Simulation, Replay or Live), the data clock
 in UTC, one chip per sensor showing whether it's alive and how many messages a second it
-sends, the unit switch (feet and knots, or meters and km/h), and the connection light.
+sends, how many milliseconds the last fusion step took, the Privacy button, the unit
+switch (feet and knots, or meters and km/h), and the connection light. Everything with a
+number or a label uses one monospace font, the same on the map as in the panels.
 Click a sensor chip to see its message rate over the last five minutes and, for the
 camera, how well it calibrated itself.
 
@@ -98,7 +125,20 @@ Middle: the map.
   carry the status, so it still reads for colorblind people.
 - Behind each plane is its last minute of trail; in front, a thin line showing where it
   will be in a minute.
-- Rings around campus mark 2, 5, 10 and 20 nautical miles.
+- Drones are a small quadcopter symbol in the same colors and frames.
+- Planes that need attention carry a full label (callsign, altitude, speed); trusted ones
+  show only the callsign, so the screen stays quiet until something matters.
+- Rings around campus mark 2, 5, 10 and 20 nautical miles, with compass bearings on the
+  outer ring.
+- A jagged blue outline around each receiver shows how far it has actually heard
+  something in each direction. It grows as the day goes on and shows where buildings or
+  hills block the antenna.
+- Click a plane and you also get a dashed circle (where the tracker thinks it really is)
+  and dots where it will be in 15, 30, 45 and 60 seconds.
+- The bottom right corner has a side view (height against distance, with a line to
+  where each track will be in a minute), the range and bearing from campus to wherever the
+  mouse points, and a scale bar.
+- The corners of the map turn red while any suspected fake is on screen.
 - The blue wedge is the camera's field of view. A blue line from the camera means it sees
   a plane and matched it; an amber dashed line means it sees something no broadcast
   explains (a drone without Remote ID, a bird, or the real plane behind a faked position).
@@ -120,6 +160,10 @@ cleared alerts, zone entries and unknown objects) and the same alerts as a list.
 either to jump to that plane. In the simulator and in replays there's also Pause and a
 speed control (1× up to 30×), and a Sim truth button that tags the planes that were the
 injected fakes, so you can see what the system caught and what it missed.
+
+Privacy mode (the Privacy button or the P key) is for screenshots and posts. It hides the
+satellite map, 3D buildings, coordinates and zone names, so nobody can place the picture
+on a map, and removes every plane within 10 km of Westover Air Reserve Base.
 
 The logo is four square tiles arranged as a diamond, a small mosaic, with the top tile
 left hollow: the one being checked. Files are in docs/brand.
@@ -152,20 +196,25 @@ public feed can be switched off.
 
 ## When the parts arrive
 
-1. Flash both Pis, join them to Tailscale, and copy the code over (`nodes/README.md` has
-   the exact steps).
+[docs/first-day.md](first-day.md) is the checklist for hardware day. In short:
+
+1. Flash the Pis, join them to Tailscale, and run `bash scripts/pi/setup_node.sh adsb`
+   (or `camera`, or `remoteid` for the Pi the ESP32 plugs into). It installs what each one
+   needs and sets up its service. Flash the ESP32 from `nodes/remoteid/firmware`.
 2. ADS-B Pi: have the readsb installer security-checked, install it, then start the bridge
    service.
 3. Camera Pi: run Raspberry Pi's own object detection demo first to prove the camera works,
    then start the detection service.
-4. Record a full day with both running.
-5. Run the two calibration commands on that recording. They work out exactly where the
+4. Before mounting anything, run `python -m server.bench_test` on the laptop. It listens
+   for a minute and gives each sensor PASS or FAIL against the message rules.
+5. Record a full day with everything running.
+6. Run the two calibration commands on that recording. They work out exactly where the
    camera points and how loud planes sound at each distance to your antenna:
    ```bash
    python -m server.trust.cli calibrate-camera data/raw/day1.jsonl.gz
    python -m server.trust.cli fit-rssi data/raw/day1.jsonl.gz
    ```
-6. Restart the server in live mode. The camera now counts toward trust, and the
+7. Restart the server in live mode. The camera now counts toward trust, and the
    signal-strength check is on.
 
 ## What the finished project looks like (January 15)
@@ -180,15 +229,21 @@ type "which planes flew below 1,000 m today?" and get an answer from the databas
 
 ## What's already built (December 10)
 
-Everything except the code that runs on the ESP32:
+All the software. None of it has touched the real hardware yet.
 
 - The trust engine and camera self-calibration, tested on simulated days.
 - The tracker, threat score and alerts.
 - The live map.
 - The public-feed recorder, the database writer, the replay tool and the calibration
   commands.
-- Both Pi scripts. They're written against the official Raspberry Pi camera example but
-  haven't touched real hardware yet.
+- Both Pi scripts, written against the official Raspberry Pi camera example.
+- The Remote ID chain: ESP32 firmware (written but not yet compiled for the real board),
+  the decoder and bridge, and four simulated drones.
+- A setup script for each Pi and a bench test that checks every sensor's messages.
+- A first evaluation on real traffic. It found a real problem: on public-feed data the
+  movement check flags far too many genuine planes (about 693 false alerts per 100
+  track-hours, against 4 in simulation), because it doesn't allow for timing errors in
+  the feed. [docs/results/real-traffic.md](results/real-traffic.md) has the details.
 
 ## Words you'll hear
 

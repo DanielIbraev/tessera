@@ -24,6 +24,8 @@ so it never rests on color alone:
 | Source | `mode` from `/api/config`: Simulation, Replay or Live | nothing |
 | Data time | snapshot `ts`, in UTC | nothing. It freezes when playback is paused |
 | Sensor chips | snapshot `sensors`: one chip per sensor with status dot and messages per second over the last 30 s. Live means a message in the last 10 s, stale under 60 s, offline after that, "not heard" if never | click opens that sensor in the inspector |
+| Fusion | snapshot `stats.fusion_ms`: how long the server took for the last update (tracker, trust checks, threat scores and building the snapshot) | nothing. If it climbs toward 500 ms the server can't keep up with two updates a second |
+| Privacy | your choice (also the `P` key) | privacy mode for screenshots and posts: hides the basemap, 3D buildings, coordinates and zone names, and drops every aircraft within 10 km of the places in `privacy_masks` from `/api/config` (Westover ARB) from the map, list, profile and events |
 | Sim truth | only shown in Simulation | toggles a FAKE tag on the injected spoofs, from `/api/answer-key`, so you can check what the trust layer caught |
 | FT · KT / M · KM/H | your choice, saved in the browser | switches every altitude, speed, range and the range rings |
 | Connection | WebSocket state | nothing. Says Offline and retries every 2 s if the link drops |
@@ -36,29 +38,39 @@ so it never rests on color alone:
 | Search | your text, matched against callsign, ICAO hex and aircraft type | filters the list. Press `/` to jump here |
 | Filter chips | count of tracks in each status, plus In zone (inside any geofence). They double as the legend | click to show only that group |
 | Column headers | Track, Alt, Rng (range from the site), Threat | click to sort; click again to flip the order |
-| Row | glyph, callsign, ICAO or type, altitude, range, threat bar and score (0 to 100) | hover highlights it on the map; click selects it. Arrow keys move the selection |
+| Row | glyph (a quadcopter for Remote ID drones), callsign or Remote ID serial, ICAO or type, altitude, range, threat bar and score (0 to 100) | hover highlights it on the map; click selects it. Arrow keys move the selection |
 
 ## Map (center)
 
 | Element | What drives it | What it does |
 | --- | --- | --- |
 | Aircraft symbol | position, heading and status of each track, moved forward smoothly between snapshots | hover shows callsign, altitude and speed; click selects |
-| Corner brackets | the selected track | nothing |
-| Label | callsign, altitude, ground speed | toggle in Layers |
+| Drone symbol | tracks heard over Remote ID (`drone` in the snapshot): a quadcopter seen from above in the status color, inside the same diamond or circle frames. It doesn't turn, since a multirotor's heading says little | same as the aircraft symbol |
+| Selection brackets | the selected track | nothing |
+| Label (data block) | the full block (callsign, altitude, ground speed) for anything that isn't trusted and for the hovered or selected track; just the callsign for trusted traffic, the way radar displays keep routine traffic quiet | toggle in Layers |
 | Trail | the track's last 60 s | toggle in Layers |
 | Heading line | where the aircraft will be in 60 s at its current speed and heading | toggle in Layers |
 | Drop line (3D only) | the selected track's height above the ground | nothing |
+| 2σ circle | the selected track's `sigma_m`: the tracker is about 86% sure the aircraft is inside it | nothing |
+| Prediction dots | where the selected track will be in 15, 30, 45 and 60 s if it holds course and speed | nothing |
 | Range rings | distance from the site origin: 2, 5, 10, 20 nm (or 5, 10, 20, 40 km) | toggle in Layers |
+| Compass | ticks every 10° on the outer ring, labelled every 30°, so a bearing reads straight off the map | toggles with the rings |
+| Observed coverage | snapshot `sensors[].reach_m`: for each receiver, the farthest report it has actually heard in each 10° slice, labelled with the maximum. Real range depends on antenna, terrain and buildings, so it's measured, not assumed. Public feeds are left out | toggle in Layers |
 | Sensor marker | sensor positions from `config/site.json` | click opens that sensor |
 | Camera wedge | the camera's calibrated aim and field of view | toggle in Layers |
-| Blue ray | the camera saw something and matched it to a track | nothing |
-| Amber dashed ray | the camera saw something no broadcast explains | nothing |
+| Blue ray | the camera saw something and matched it to a track; the ray ends at that track | nothing |
+| Amber dashed ray | the camera saw something no broadcast explains. A camera measures direction, not distance, so the ray just runs 6 km along the bearing | nothing |
 | Zone | geofences from the site config. The fill brightens and the label shows a count while tracks are inside | toggle in Layers |
 | Home button | the site origin | flies back to the default view |
 | North button | camera heading; the arrow rotates with the map | turns the map back to north-up |
 | 3D / 2D button | current scene mode | switches between the tilted 3D view and a flat 2D map |
 | Layers button | your choices, saved in the browser | opens the list of toggles above |
-| Note at top | shows only while paused or following a track | tells you how to resume or unfollow |
+| Note at top | shows only while paused, following a track, or in privacy mode | tells you how to resume, unfollow or leave privacy mode |
+| Privacy badge | privacy mode is on | nothing |
+| Map frame | the four corner brackets turn red while any suspected spoof is on screen, so the alarm is visible even with the list scrolled away | nothing |
+| Vertical profile | altitude against range from the site for every track, with the ground line and a line to where each track will be in 60 s: low, close and descending shows at a glance | hover names the track; click selects it. Toggle in Layers |
+| Range and bearing readout | the point under the mouse: range and bearing from the site, and its coordinates (hidden in privacy mode) | nothing |
+| Scale bar | the longest 1, 2 or 5 length in the current units that fits in 120 px | nothing |
 | Cesium logo and Data attribution | required by the Cesium and OpenStreetMap terms | opens the credits |
 
 ## Inspector (right, opens on select)
@@ -74,7 +86,7 @@ For a track:
 | Trust checks | the four evidence scores (signal strength, movement, altitude, camera). Bars to the right support "real", bars to the left point to spoof, "n/a" when a check had nothing to compare | hover explains the check |
 | Threat | each reason with the points it adds; they sum to the score | nothing |
 | Altitude chart | same history endpoint | hover reads off the value |
-| Identity | emitter category, squawk (7500, 7600 and 7700 are spelled out), which sensors see it, which zones it's in, and the sim truth when that's on | nothing |
+| Identity | for drones the Remote ID serial, its ID type and aircraft type; for aircraft the emitter category and squawk (7500, 7600 and 7700 are spelled out); then which sensors see it, which zones it's in, and the sim truth when that's on. Operator or pilot location is never decoded or shown | nothing |
 
 For a sensor:
 
@@ -104,3 +116,4 @@ For a sensor:
 | ↑ / ↓ | select the previous or next track in the list |
 | Esc | clear the search text, then close the layers menu, then clear the selection |
 | Space | pause or resume playback |
+| `P` | privacy mode on or off |

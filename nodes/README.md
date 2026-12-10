@@ -8,6 +8,10 @@ only: nothing here ever transmits on the aircraft or drone frequencies.
 |------|----------|--------|--------------|
 | ADS-B | FlightAware Pro Stick Plus + 1090 MHz antenna | `nodes/adsb/bridge.py` | `tessera/detections/adsb` |
 | Camera | Raspberry Pi AI Camera (Sony IMX500) | `nodes/camera/detect.py` | `tessera/detections/camera` |
+| Remote ID | ESP32-S3 on USB to a Pi (firmware in `nodes/remoteid/firmware`) | `nodes/remoteid/bridge.py` | `tessera/detections/remoteid` |
+
+`scripts/pi/setup_node.sh adsb|camera|remoteid` does the steps below for you, and
+[docs/first-day.md](../docs/first-day.md) is the checklist for the day the parts arrive.
 
 ## Before you mount anything
 

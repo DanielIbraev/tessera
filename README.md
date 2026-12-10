@@ -43,8 +43,10 @@ spoofs. Spoofs are fake data rows only; nothing transmits. Reproduce with
 
 The honest limits: GPS drift on an aircraft the camera never sees goes undetected (0 / 15),
 because a single receiver can't tell where a real signal comes from; that needs a second
-receiver site. And simulation numbers are an upper bound until the same evaluation runs on
-recorded campus data with spoofs injected in software.
+receiver site. And simulation numbers are an upper bound. The first run on real traffic
+(10 minutes, 44 aircraft from a public feed, no signal strength and no camera) gave 693
+false alerts per 100 track-hours, against 4 in simulation: the movement check doesn't
+allow for timing errors in the feed. See [docs/results/real-traffic.md](docs/results/real-traffic.md).
 
 ## Why "Tessera"
 
@@ -70,7 +72,7 @@ Pi nodes (ADS-B, camera, Remote ID) --MQTT--> ingest --> TimescaleDB
 cp .env.example .env        # fill in your own values
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # 76 tests, about 30 seconds
+python -m pytest            # 142 tests, about 30 seconds
 ```
 
 See it run, no hardware needed, then open http://127.0.0.1:8000:
@@ -89,6 +91,10 @@ python -m server.ingest.adsb_feed    # live planes from adsb.lol into MQTT
 python -m server.ingest.to_db        # store everything in TimescaleDB
 python -m server.run --source live
 ```
+
+When the hardware arrives, follow [docs/first-day.md](docs/first-day.md): run
+`bash scripts/pi/setup_node.sh adsb|camera|remoteid` on each Pi, then
+`python -m server.bench_test` on the laptop before anything is mounted.
 
 Put a free Cesium ion token in `.env` as `CESIUM_ION_TOKEN` for satellite imagery,
 terrain and 3D buildings; without one the map uses dimmed OpenStreetMap tiles.
@@ -125,6 +131,13 @@ python -m server.trust.evaluate --seeds 5   # re-run the simulation study and fi
 | `server/ingest/sample.py` | Scrubs a recording for publishing (no military, nothing near Westover) |
 | `nodes/adsb/bridge.py` | ADS-B Pi: readsb's aircraft.json to MQTT, keeping signal strength and accuracy fields |
 | `nodes/camera/detect.py` | Camera Pi: on-sensor detections to sky bearings; never saves or sends images |
+| `nodes/remoteid/firmware/` | ESP32-S3 firmware: listens for Remote ID over Bluetooth and Wi-Fi beacons and prints the raw bytes over USB. Never transmits |
+| `nodes/remoteid/odid.py` | Decodes ASTM F3411 Remote ID messages (Basic ID and Location; operator messages are skipped) |
+| `nodes/remoteid/bridge.py` | Remote ID Pi: the ESP32's USB output to MQTT detections; never decodes the pilot's position |
+| `server/trust/sim_drones.py` | Four simulated drones with Remote ID bytes and camera sightings, including one fake broadcast |
+| `server/trust/real_eval.py` | Replays a real recording through the pipeline and counts false alerts per 100 track-hours |
+| `server/bench_test.py` | Listens to every sensor for a minute and checks each message against the message rules, PASS/FAIL per sensor |
+| `scripts/pi/setup_node.sh` | Sets up a sensor Pi (`adsb`, `camera` or `remoteid`): packages, code, venv, `.env` stub, systemd service. Safe to re-run |
 
 ## Rules this project follows
 

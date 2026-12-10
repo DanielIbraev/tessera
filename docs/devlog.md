@@ -43,3 +43,22 @@ Three lines per session: what I built, what broke, any number I measured.
   closing the menu.
 - Measured: every control click-tested against the simulator; 10× playback ran 26 s of
   data in 3 s of wall time (short of 30 s because the map only gets a snapshot every half second).
+
+## 2026-12-10 (5)
+- Built: the Remote ID chain (ESP32 firmware that only listens, an ASTM F3411 decoder, a
+  serial-to-MQTT bridge) and four simulated drones, one of them a fake broadcast. Drones
+  get their own camera model and skip the altitude check. A setup script per Pi, a bench
+  test that checks every sensor's messages, and the first evaluation on real traffic.
+  Console: compass ring, measured coverage per receiver, 2-sigma circle and prediction
+  dots, vertical profile, range and bearing readout, scale bar, data blocks that go quiet
+  for trusted traffic, a red map frame while a spoof is on screen, fusion time in the top
+  bar, privacy mode, and one monospace for every label and number, on the map too. 142 tests.
+- Broke: the genuine survey drone flickered between "spoof" and "cleared". Its positions
+  were stamped with the arrival time instead of the drone's own clock, and the camera
+  matched within a fixed angle, too tight for something 100 m away. Fixed both and gave
+  drones a looser camera model. The map labels used Menlo while the panels used SF Mono.
+- Measured: the fake drone is flagged 19 s after it appears; the real survey drone holds
+  0.99. Real traffic: 693 false alerts per 100 track-hours against 4 in simulation, mostly
+  the movement check, which ignores timestamp error in the public feed. Not fixed yet.
+  Fusion takes about 20 to 30 ms per update in the simulator. The firmware has not been
+  compiled against the real ESP32 core.

@@ -26,6 +26,16 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
   sim.py + evaluate.py (simulated spoofs and scoring), cli.py (calibrate-camera and
   fit-rssi from a recording). Run `python -m pytest` and
   `python -m server.trust.evaluate` after changing any of it.
+- nodes/remoteid: firmware/ (ESP32 passive listener, prints raw Remote ID bytes as JSON
+  lines over USB), odid.py (ASTM F3411 decoder), bridge.py (serial to MQTT). The sim adds
+  four drones (server/trust/sim_drones.py), one of them a fake broadcast.
+- server/trust/real_eval.py: false alerts per 100 track-hours on a real recording
+  (docs/results/real-traffic.md). server/bench_test.py: live PASS/FAIL per sensor;
+  check_detection() is the message rules in code, so update it and
+  tests/test_bench_test.py when the rules change.
+- scripts/pi/setup_node.sh ROLE (adsb|camera|remoteid): idempotent Pi setup; never
+  installs third-party GitHub software. docs/first-day.md is the hardware-day checklist.
+  Pis run Bookworm (Python 3.11): keep nodes/ and what it imports 3.11-compatible.
 - server/api: FastAPI, pushes tracks to the browser over a WebSocket
 - server/playback.py: pausable data clock for sim/replay (POST /api/playback)
 - web: the console (CesiumJS map, track list, inspector, event timeline). Every element
@@ -50,6 +60,11 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
 - ADS-B detections also carry, when readsb reports them: rssi_dbfs, alt_baro_m,
   alt_geom_m, gs_mps, track_deg, nic, nac_p, sil. The trust layer needs these, so
   never drop them in the bridge.
+- Remote ID detections (sensor_type "remoteid", kind "position"): lat, lon, alt_m and
+  id_hint (the serial or registration) are required; when known also alt_baro_m,
+  alt_geom_m, height_m, height_ref, gs_mps, track_deg, vrate_mps, nac_p (0-12), ua_type,
+  id_type, rssi_dbm, transport ("ble" or "wifi"), on_ground. Never any operator or pilot
+  field.
 - SI units everywhere (meters, m/s, degrees). Times in UTC.
 
 ## How to work with me
