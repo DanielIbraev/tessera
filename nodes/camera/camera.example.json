@@ -1,0 +1,15 @@
+{
+  "_note": "Copy to camera.json and edit. heading_deg (compass direction the lens points, clockwise from north) and tilt_deg (degrees above the horizon) start as rough values read from a phone compass/level app held against the camera. Once the server's calibration tool has matched camera detections to ADS-B aircraft, it writes config/camera_calibration.json (heading_deg, tilt_deg, roll_deg, focal_px, k1, width, height); copy that file to the Pi and pass --calibration, and its values replace the rough ones here. hfov_deg 66 is the AI Camera's spec-sheet horizontal field of view; a calibrated focal_px replaces it. width x height is the pixel frame boxes are reported in (4:3 like the sensor, so nothing is cropped). labels is the allowlist; person is never published.",
+  "sensor_id": "cam-1",
+  "heading_deg": 180.0,
+  "tilt_deg": 20.0,
+  "roll_deg": 0.0,
+  "hfov_deg": 66.0,
+  "k1": 0.0,
+  "width": 1280,
+  "height": 960,
+  "model": "/usr/share/imx500-models/imx500_network_ssd_mobilenetv2_fpnlite_320x320_pp.rpk",
+  "labels": ["airplane", "bird", "kite"],
+  "min_confidence": 0.4,
+  "max_fps": 2
+}

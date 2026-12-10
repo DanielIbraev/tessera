@@ -1,0 +1,27 @@
+# systemd unit for the camera node. Install on the camera Pi with:
+#   cp nodes/camera/camera.example.json nodes/camera/camera.json   # then edit it
+#   sudo cp nodes/camera/tessera-camera.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now tessera-camera
+# Logs: journalctl -u tessera-camera -f
+# After calibrating, copy config/camera_calibration.json to the Pi and add
+#   --calibration config/camera_calibration.json
+# to the end of the ExecStart line, then: sudo systemctl daemon-reload && sudo systemctl restart tessera-camera
+
+[Unit]
+Description=Tessera camera node (AI Camera detections -> bearings on MQTT)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/tessera
+# MQTT_HOST, MQTT_PORT, MQTT_USER, MQTT_PASSWORD come from here. Never commit .env.
+EnvironmentFile=/home/pi/tessera/.env
+# -u: print logs straight away instead of buffering them.
+ExecStart=/home/pi/tessera/.venv/bin/python -u -m nodes.camera.detect --config nodes/camera/camera.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

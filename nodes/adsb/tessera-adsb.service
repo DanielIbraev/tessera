@@ -1,0 +1,24 @@
+# systemd unit for the ADS-B bridge. Install on the ADS-B Pi with:
+#   sudo cp nodes/adsb/tessera-adsb.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now tessera-adsb
+# Logs: journalctl -u tessera-adsb -f
+
+[Unit]
+Description=Tessera ADS-B bridge (readsb aircraft.json -> MQTT)
+# Start after the network is up and after readsb, if readsb is installed as a service.
+Wants=network-online.target
+After=network-online.target readsb.service
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/tessera
+# MQTT_HOST, MQTT_PORT, MQTT_USER, MQTT_PASSWORD come from here. Never commit .env.
+EnvironmentFile=/home/pi/tessera/.env
+# -u: print logs straight away instead of buffering them.
+ExecStart=/home/pi/tessera/.venv/bin/python -u -m nodes.adsb.bridge --sensor-id adsb-1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
