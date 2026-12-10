@@ -47,7 +47,7 @@ so it never rests on color alone:
 | Aircraft symbol | position, heading and status of each track, moved forward smoothly between snapshots | hover shows callsign, altitude and speed; click selects |
 | Drone symbol | tracks heard over Remote ID (`drone` in the snapshot): a quadcopter seen from above in the status color, inside the same diamond or circle frames. It doesn't turn, since a multirotor's heading says little | same as the aircraft symbol |
 | Selection brackets | the selected track | nothing |
-| Label (data block) | the full block (callsign, altitude, ground speed) for anything that isn't trusted and for the hovered or selected track; just the callsign for trusted traffic, the way radar displays keep routine traffic quiet | toggle in Layers |
+| Data block | an HTML label tied to its symbol by a thin leader line, the way radar displays draw them. The full block (callsign, trust, altitude, ground speed, a climb or descent arrow) for anything that isn't trusted and for the hovered or selected track; just the callsign for trusted traffic. Each block takes one of four corners around its symbol and keeps it while it fits, so labels don't jump or cover each other | hover highlights the track; click selects it. Toggle with Labels in Layers |
 | Trail | the track's last 60 s | toggle in Layers |
 | Heading line | where the aircraft will be in 60 s at its current speed and heading | toggle in Layers |
 | Drop line (3D only) | the selected track's height above the ground | nothing |
@@ -68,12 +68,26 @@ so it never rests on color alone:
 | Note at top | shows only while paused, following a track, or in privacy mode | tells you how to resume, unfollow or leave privacy mode |
 | Privacy badge | privacy mode is on | nothing |
 | Map frame | the four corner brackets turn red while any suspected spoof is on screen, so the alarm is visible even with the list scrolled away | nothing |
-| Vertical profile | altitude against range from the site for every track, with the ground line and a line to where each track will be in 60 s: low, close and descending shows at a glance | hover names the track; click selects it. Toggle in Layers |
 | Range and bearing readout | the point under the mouse: range and bearing from the site, and its coordinates (hidden in privacy mode) | nothing |
 | Scale bar | the longest 1, 2 or 5 length in the current units that fits in 120 px | nothing |
 | Cesium logo and Data attribution | required by the Cesium and OpenStreetMap terms | opens the credits |
 
-## Inspector (right, opens on select)
+## Overview (right, when nothing is selected)
+
+Six panels that say whether the picture is healthy without opening anything. Click a
+panel's title to fold it away (the − / + on the right); folded panels are remembered
+in the browser, so the column fits your screen with the panels you use.
+
+| Panel | What drives it | What it does |
+| --- | --- | --- |
+| Scope | every track by range and bearing from the site, north up: status symbol, callsign for anything that isn't trusted, and a line to where it will be in 60 s. Also the camera's aim (blue wedge), observed receiver coverage (blue outline), zones (violet) and camera sightings no broadcast explains (amber dashes). The note underneath counts tracks beyond the outer ring | the range buttons (the same steps as the map's range rings: 5, 10, 20, 40 km or 2, 5, 10, 20 nm) set the outer ring, saved in the browser; hover names a track; click selects it |
+| Picture | four tiles. Tracks: how many, drones and no-ID, with a strip split by status. Trusted: share of tracks with a broadcast ID that the trust layer believes. Fusion: snapshot `stats.fusion_ms` against the 500 ms budget between updates. Messages: messages per second from all sensors over the last 30 s, with the last 200 s as bars | hover explains each tile |
+| Trust distribution | how many tracks sit at each level of P(genuine), in 10% bins, colored by status, with dashed lines at the 10% and 90% thresholds. A healthy picture piles up on the right | hover gives the count in a bin |
+| Vertical profile | altitude against range from the site for every track, with the ground line and a line to where each track will be in 60 s: low, close and descending shows at a glance | hover names the track; click selects it |
+| Message rate | every sensor's messages per second added up, in 5 s steps over the last 5 minutes | hover reads off the rate at that time |
+| Sensors | one row per sensor: status, messages per second, farthest report heard, time since the last message (public feeds show no reach: it's someone else's antenna) | click opens that sensor in the inspector |
+
+## Inspector (right, replaces the overview while something is selected)
 
 For a track:
 

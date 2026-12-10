@@ -33,7 +33,6 @@ const LAYERS = [
   ["reach", "Observed coverage", "How far each receiver has actually heard reports, by direction"],
   ["coverage", "Camera view", "Field of view, and what the camera sees right now"],
   ["zones", "Zones", "Geofences from the site config"],
-  ["profile", "Vertical profile", "Altitude against range for every track"],
 ];
 const SENSOR_TYPES = { adsb: "ADS-B receiver", camera: "AI camera", remoteid: "Remote ID scanner" };
 const SQUAWKS = { 7500: "hijack", 7600: "radio failure", 7700: "emergency" };
@@ -67,6 +66,7 @@ const S = {
   history: null, historyFor: null, historyAt: 0,
   chartHover: {},         // chart key -> time under the mouse, so it survives re-renders
   privacy: false, masks: [], buildings: null,
+  scopeIdx: +(localStorage.getItem("tessera.scope") || 3),  // which range ring the scope reaches
   reachKey: "", reachEnts: [], selEnts: null,
 };
 
@@ -227,6 +227,7 @@ async function init() {
     try { S.buildings = v.scene.primitives.add(await Cesium.createOsmBuildingsAsync()); } catch (e) { console.warn(e); }
   }
   S.masks = S.cfg.privacy_masks || [];
+  v.scene.postRender.addEventListener(placeBlocks);
   bindMap();
   bindControls();
   setSite({ mode: S.cfg.mode, ...S.cfg.site });
@@ -266,6 +267,7 @@ function bindMap() {
   v.camera.changed.addEventListener(() => {
     $("btn-north").querySelector("svg").style.transform = `rotate(${-Cesium.Math.toDegrees(v.camera.heading)}deg)`;
     updateScale();
+    updateView();
   });
   $("map").addEventListener("mouseleave", clearCursor);
   v.trackedEntityChanged.addEventListener(() => {
@@ -278,6 +280,7 @@ function setHover(id) {
   S.hover = id;
   restyleAll();
   for (const row of $("track-list").children) row.classList.toggle("hover", row.dataset.id === id);
+  if (S.snap && !$("overview").hidden) { renderScope(); renderProfile(); }
 }
 
 function bindControls() {
@@ -290,6 +293,7 @@ function bindControls() {
       renderAll();
       if (S.snap) drawReach(S.snap.sensors || []);
       updateScale();
+      renderScopeRange();
     });
   }
   $("search").addEventListener("input", (e) => { S.query = e.target.value.trim().toLowerCase(); renderList(); });
@@ -360,6 +364,7 @@ function bindControls() {
 
   $("btn-play").addEventListener("click", () => setPlayback({ paused: !(S.playback && S.playback.paused) }));
   $("privacy").addEventListener("click", () => setPrivacy(!S.privacy));
+  bindOverview();
   const prof = $("profile-svg");
   prof.addEventListener("click", (e) => {
     const pt = e.target.closest("[data-id]");
@@ -401,7 +406,7 @@ function bindControls() {
       select("track", S.visible[j], { reveal: true });
     }
   });
-  window.addEventListener("resize", () => { renderTimeline(); renderProfile(); updateScale(); });
+  window.addEventListener("resize", () => { renderTimeline(); renderOverview(); updateScale(); });
 }
 
 // ---------- the site: drawn once ----------
@@ -686,9 +691,7 @@ const alertShown = (a) => !(S.privacy && a.track_id && S.tracks.has(a.track_id) 
 // Side view: altitude against range from the site for every track, with a line to where
 // each one will be in 60 s. Shows at a glance what is low, close and descending.
 function renderProfile() {
-  const box = $("profile");
-  box.hidden = !S.layers.profile;
-  if (box.hidden || !S.snap || !S.site) return;
+  if (!S.snap || !S.site) return;
   const g = $("profile-svg");
   const W = g.clientWidth, H = g.clientHeight;
   if (!W || !H) return;
@@ -750,6 +753,457 @@ function showTip(e, bold, rest) {
   tip.style.top = `${e.clientY - 44}px`;
 }
 
+// ---------- overview: the right column when nothing is selected ----------
+function renderOverview() {
+  if (!S.snap || !S.site || $("overview").hidden) return;
+  renderScope();
+  renderTiles();
+  renderHist();
+  renderProfile();
+  renderRate();
+  renderSensorRows();
+}
+
+// Small drawing helpers shared by the panels.
+function cellBar(frac) {  // a bar cut into cells, filled to frac (0..1)
+  const bar = el("span", "cells");
+  const fill = el("i");
+  fill.style.width = `${Math.max(0, Math.min(frac, 1)) * 100}%`;
+  bar.append(fill);
+  return bar;
+}
+const CELLS = 40;
+function cellStrip(colorOf) {
+  const g = svg("svg", { viewBox: `0 0 ${CELLS * 5} 12`, preserveAspectRatio: "none", "aria-hidden": "true" });
+  for (let i = 0; i < CELLS; i++) g.append(svg("rect", { x: i * 5, y: 2, width: 3, height: 8, fill: colorOf(i) || "#1d2f3b" }));
+  return g;
+}
+function mixBar(parts) {  // [[status, count], ...] as one strip of cells, in order
+  const total = parts.reduce((a, [, n]) => a + n, 0);
+  let acc = 0;
+  const edges = parts.map(([key, n]) => [(acc += n) / (total || 1), COLOR[key]]);
+  return cellStrip((i) => (total ? (edges.find(([x]) => (i + 0.5) / CELLS <= x) || [0, null])[1] : null));
+}
+function budgetBar(frac) {
+  const color = frac > 0.9 ? COLOR.suspect : frac > 0.6 ? COLOR.checking : "#a3b3bd";
+  return cellStrip((i) => ((i + 0.5) / CELLS <= frac ? color : null));
+}
+function sparkBars(vals) {
+  const g = svg("svg", { viewBox: `0 0 ${Math.max(vals.length, 1) * 5} 12`, preserveAspectRatio: "none", "aria-hidden": "true" });
+  const hi = Math.max(...vals, 1e-9);
+  vals.forEach((v, i) => {
+    const h = Math.max(1, (12 * v) / hi);
+    g.append(svg("rect", { x: i * 5, y: 12 - h, width: 3, height: h, fill: COLOR.sensor }));
+  });
+  return g;
+}
+function ring(p, color) {  // trust as a ring gauge
+  const r = 18, C = 2 * Math.PI * r;
+  return svg("svg", { viewBox: "0 0 44 44", "aria-hidden": "true" },
+    svg("circle", { cx: 22, cy: 22, r, fill: "none", stroke: "#1d2f3b", "stroke-width": 4 }),
+    svg("circle", { cx: 22, cy: 22, r, fill: "none", stroke: color, "stroke-width": 4,
+      "stroke-dasharray": `${(p * C).toFixed(1)} ${C.toFixed(1)}`, transform: "rotate(-90 22 22)" }),
+    svg("text", { x: 22, y: 26, "text-anchor": "middle" }, fmtPct(p)));
+}
+const selBracket = (x, y, r) => svg("path", { class: "sel",
+  d: `M${x - r} ${y - r + 5}v-5h5M${x + r - 5} ${y - r}h5v5M${x + r} ${y + r - 5}v5h-5M${x - r + 5} ${y + r}h-5v-5` });
+// Messages per second from all sensors together, one value per 5 s bucket, oldest first.
+function totalRate() {
+  const hs = (S.snap.sensors || []).map((s) => s.rate_history || []);
+  const n = Math.max(0, ...hs.map((h) => h.length));
+  const out = new Array(n).fill(0);
+  for (const h of hs) h.forEach((v, i) => { out[n - h.length + i] += v; });
+  return out;
+}
+
+// Scope: every track by range and bearing from the site, north up, like a radar
+// operator's display. The blue wedge is where the camera looks, the blue outline is how
+// far the receivers have actually heard something, amber dashes are camera sightings no
+// broadcast explains. Lines from each track show where it will be in 60 s.
+function renderScopeRange() {
+  const rings = UNITS[S.units].rings;
+  S.scopeIdx = Math.min(S.scopeIdx, rings.length - 1);
+  $("scope-range").replaceChildren(...rings.map(([, label], i) => {
+    const b = el("button", i === S.scopeIdx ? "on" : "", i === rings.length - 1 ? label : label.split(" ")[0]);
+    b.type = "button";
+    b.title = `Show the scope out to ${label}`;
+    b.addEventListener("click", () => {
+      S.scopeIdx = i;
+      localStorage.setItem("tessera.scope", String(i));
+      renderScopeRange();
+      renderScope();
+    });
+    return b;
+  }));
+}
+function renderScope() {
+  const g = $("scope");
+  const W = g.clientWidth;
+  if (!W || !S.snap) return;
+  const H = W, cx = W / 2, cy = H / 2, R = W / 2 - 24;
+  g.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const rings = UNITS[S.units].rings;
+  const maxM = rings[S.scopeIdx][0], k = R / maxM;
+  const xyRB = (r, b) => [cx + k * r * Math.sin(rad(b)), cy - k * r * Math.cos(rad(b))];
+  const xyLL = (lat, lon) => xyRB(...fromSite(lat, lon));
+  const path = (pts) => pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join("");
+  const kids = [svg("defs", {},
+    svg("clipPath", { id: "scope-clip" }, svg("circle", { cx, cy, r: R })),
+    svg("radialGradient", { id: "scope-beam", cx, cy, r: R, gradientUnits: "userSpaceOnUse" },
+      svg("stop", { offset: "0", "stop-color": COLOR.sensor, "stop-opacity": "0.03" }),
+      svg("stop", { offset: "1", "stop-color": COLOR.sensor, "stop-opacity": "0.32" }))),
+  svg("circle", { class: "disc", cx, cy, r: R })];
+  const inner = svg("g", { "clip-path": "url(#scope-clip)" });
+  const cam = S.cameraSensor;
+  if (cam && cam.heading_deg != null && S.layers.coverage) {
+    const [ox, oy] = xyLL(cam.lat, cam.lon);
+    const far = (b) => [ox + 2 * R * Math.sin(rad(b)), oy - 2 * R * Math.cos(rad(b))];
+    inner.append(svg("path", { class: "beam", fill: "url(#scope-beam)",
+      d: `${path([[ox, oy], far(cam.heading_deg - cam.hfov_deg / 2), far(cam.heading_deg + cam.hfov_deg / 2)])}Z` }));
+    for (const b of S.snap.bearings || []) {
+      if (b.track_id || b.bearing_deg == null) continue;
+      const [ex, ey] = far(b.bearing_deg);
+      inner.append(svg("line", { class: "unk", x1: ox, y1: oy, x2: ex, y2: ey }));
+    }
+  }
+  if (S.layers.reach) {
+    for (const sn of S.snap.sensors || []) {
+      const at = (S.site.sensors || []).find((x) => x.id === sn.id);
+      if (!at || !sn.reach_m || sn.id.startsWith("net-") || !sn.reach_m.some((r) => r > 0)) continue;
+      const step = 360 / sn.reach_m.length, pts = [];
+      sn.reach_m.forEach((r, i) => { for (const b of [i * step, (i + 1) * step]) pts.push(xyLL(...offsetLatLon(at.lat, at.lon, b, r))); });
+      inner.append(svg("path", { class: "reach", d: `${path(pts)}Z` }));
+    }
+  }
+  if (S.layers.zones) {
+    for (const z of S.site.geofences || []) inner.append(svg("path", { class: "zone", d: `${path(z.polygon.map(([la, lo]) => xyLL(la, lo)))}Z` }));
+  }
+  kids.push(inner);
+  // range rings, cross hairs and a compass
+  rings.slice(0, S.scopeIdx + 1).forEach(([m, label], i) => {
+    const r = k * m;
+    kids.push(svg("circle", { class: `ring${i === S.scopeIdx ? " outer" : ""}`, cx, cy, r }),
+      svg("text", { class: "rlbl", x: cx + r * 0.71 + 3, y: cy - r * 0.71 - 3 }, i === S.scopeIdx ? label : label.split(" ")[0]));
+  });
+  kids.push(svg("line", { class: "cross", x1: cx - R, x2: cx + R, y1: cy, y2: cy }),
+    svg("line", { class: "cross", x1: cx, x2: cx, y1: cy - R, y2: cy + R }));
+  for (let b = 0; b < 360; b += 10) {
+    const major = b % 30 === 0, s = Math.sin(rad(b)), c = Math.cos(rad(b));
+    kids.push(svg("line", { class: `tick${major ? " major" : ""}`, x1: cx + R * s, y1: cy - R * c,
+      x2: cx + (R + (major ? 6 : 3)) * s, y2: cy - (R + (major ? 6 : 3)) * c }));
+    if (!major) continue;
+    const card = { 0: "N", 90: "E", 180: "S", 270: "W" }[b];
+    kids.push(svg("text", { class: card ? "card" : "", x: cx + (R + 15) * s, y: cy - (R + 15) * c + 3.5, "text-anchor": "middle" },
+      card || String(b).padStart(3, "0")));
+  }
+  kids.push(svg("rect", { class: "site", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7 }));
+  // tracks
+  let beyond = 0;
+  for (const t of shownTracks()) {
+    if (t.range_m > maxM) { beyond++; continue; }
+    const key = status(t);
+    const [px, py] = xyRB(t.range_m, t.bearing_deg);
+    const grp = svg("g", { class: "blip", "data-id": t.id });
+    if (!t.coasting && t.speed_mps > 5) {
+      const [qx, qy] = xyLL(...offsetLatLon(t.lat, t.lon, t.heading_deg, t.speed_mps * 60));
+      grp.append(svg("line", { class: `vec s-${key}`, x1: px, y1: py, x2: qx, y2: qy }));
+    }
+    const gl = glyph(key, 11, t.drone);
+    gl.setAttribute("x", px - 5.5);
+    gl.setAttribute("y", py - 5.5);
+    grp.append(svg("circle", { class: "hit", cx: px, cy: py, r: 8 }),
+      svg("g", { transform: `rotate(${t.drone ? 0 : Math.round(t.heading_deg)} ${px.toFixed(1)} ${py.toFixed(1)})` }, gl));
+    const hot = selected("track", t.id) || S.hover === t.id;
+    if (hot) grp.append(selBracket(px, py, 9));
+    if (hot || key === "suspect") grp.append(svg("text", { class: `bl ${key}`, x: px + 10, y: py - 7 }, name(t)));
+    kids.push(grp);
+  }
+  g.replaceChildren(...kids);
+  $("scope-note").textContent = `North up, centered on the site. ${beyond ? `${beyond} track${beyond === 1 ? "" : "s"} beyond ${rings[S.scopeIdx][1]}.` : `Every track is inside ${rings[S.scopeIdx][1]}.`}`;
+}
+
+// Picture: four numbers that say whether the system is healthy at a glance.
+function tile(label, value, unit, sub, visual, title) {
+  const d = el("div", "tile");
+  d.title = title;
+  const big = el("div", "big");
+  big.append(el("b", null, value), el("span", null, unit));
+  d.append(el("span", "lbl", label), big, el("div", "sub", sub), visual);
+  return d;
+}
+function renderTiles() {
+  const tracks = shownTracks();
+  const by = { suspect: 0, checking: 0, trusted: 0, noid: 0 };
+  for (const t of tracks) by[status(t)]++;
+  const withId = tracks.length - by.noid;
+  const sensors = S.snap.sensors || [];
+  const live = sensors.filter((x) => x.status === "live").length;
+  const rate = sensors.reduce((a, x) => a + (x.rate || 0), 0);
+  const fus = S.snap.stats.fusion_ms;
+  const drones = tracks.filter((t) => t.drone).length;
+  $("tiles").replaceChildren(
+    tile("Tracks", fmtNum(tracks.length), "", `${drones} drone${drones === 1 ? "" : "s"} · ${by.noid} no ID`,
+      mixBar([["suspect", by.suspect], ["checking", by.checking], ["trusted", by.trusted], ["noid", by.noid]]),
+      "Tracks on the picture now. The strip splits them by status: suspect, checking, trusted, no ID"),
+    tile("Trusted", withId ? fmtNum((100 * by.trusted) / withId) : "-", "%", `${by.suspect} suspect · ${by.checking} checking`,
+      mixBar([["trusted", by.trusted], ["checking", by.checking], ["suspect", by.suspect]]),
+      "Share of tracks with a broadcast ID that the trust layer believes (P at least 90%)"),
+    tile("Fusion", fus != null ? fmtNum(fus, 1) : "-", "ms", "of a 500 ms budget", budgetBar((fus || 0) / 500),
+      "How long the server took for the last update: tracker, trust checks, threat scores and the snapshot. It has 500 ms before the next one"),
+    tile("Messages", fmtNum(rate, rate < 10 ? 1 : 0), "/s", `${live} of ${sensors.length} sensors live`, sparkBars(totalRate().slice(-40)),
+      "Messages per second from every sensor together, over the last 30 s. The bars are the last 200 s in 5 s steps"));
+}
+
+// Trust distribution: how many tracks sit at each level of P(genuine). A healthy picture
+// piles up on the right; the dashed lines are the 10% and 90% status thresholds.
+function renderHist() {
+  const g = $("hist");
+  const W = g.clientWidth, H = g.clientHeight;
+  if (!W) return;
+  g.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const ps = shownTracks().filter((t) => t.trust).map((t) => t.trust.p_genuine);
+  const n = 10, counts = new Array(n).fill(0);
+  for (const p of ps) counts[Math.min(n - 1, Math.floor(p * n))]++;
+  S.histCounts = counts;
+  const [, yMax, ticks] = niceRange(counts.concat([0]), 4);
+  const L = 30, R = 10, T = 8, B = 18, bw = (W - L - R) / n;
+  const y = (v) => T + (H - T - B) * (1 - v / yMax);
+  const xp = (p) => L + (W - L - R) * p;
+  const kids = [];
+  for (const v of ticks) {
+    kids.push(svg("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }),
+      svg("text", { x: L - 5, y: y(v) + 3, "text-anchor": "end" }, fmtNum(v)));
+  }
+  counts.forEach((c, i) => {
+    const key = i === 0 ? "suspect" : i === n - 1 ? "trusted" : "checking";
+    const grp = svg("g", { class: "bar", "data-bin": i });
+    grp.append(svg("rect", { class: "hit", x: L + i * bw, y: T, width: bw, height: H - T - B }));
+    if (c) grp.append(svg("rect", { class: "v", x: L + i * bw + 1, y: y(c), width: bw - 2, height: H - B - y(c), fill: COLOR[key], rx: 1 }));
+    kids.push(grp);
+  });
+  for (const p of [0.1, 0.9]) kids.push(svg("line", { class: "thr", x1: xp(p), x2: xp(p), y1: T, y2: H - B }));
+  for (const p of [0, 0.1, 0.5, 0.9, 1]) {
+    kids.push(svg("text", { x: xp(p), y: H - 5, "text-anchor": p === 0 ? "start" : p === 1 ? "end" : "middle" }, String(p)));
+  }
+  g.replaceChildren(...kids);
+  $("hist-n").textContent = `P(genuine), ${ps.length} tracks`;
+}
+
+// Message rate: every sensor's messages per second added up, in 5 s steps.
+function renderRate() {
+  const g = $("rate");
+  const W = g.clientWidth, H = g.clientHeight;
+  if (!W) return;
+  g.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const vals = totalRate();
+  const [, yMax, ticks] = niceRange(vals.concat([0]), 1);
+  const L = 30, R = 10, T = 8, B = 18, bw = (W - L - R) / Math.max(vals.length, 1);
+  const y = (v) => T + (H - T - B) * (1 - v / yMax);
+  S.rateGeom = { L, bw, vals };
+  const kids = [];
+  for (const v of ticks) {
+    kids.push(svg("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }),
+      svg("text", { x: L - 5, y: y(v) + 3, "text-anchor": "end" }, fmtNum(v)));
+  }
+  vals.forEach((v, i) => {
+    if (v > 0) kids.push(svg("rect", { class: "v", x: L + i * bw + 0.5, y: y(v), width: Math.max(bw - 1, 1), height: H - B - y(v), fill: COLOR.sensor }));
+  });
+  kids.push(svg("line", { class: "cross", x1: 0, x2: 0, y1: T, y2: H - B, visibility: "hidden" }),
+    svg("text", { x: L, y: H - 5 }, "-5 min"), svg("text", { x: W - R, y: H - 5, "text-anchor": "end" }, "now"));
+  g.replaceChildren(...kids);
+  $("rate-now").textContent = vals.length ? `${fmtNum(vals[vals.length - 1], 1)} msg/s latest` : "";
+}
+
+// Sensors: one row each, the same numbers as the chips but side by side.
+function renderSensorRows() {
+  const short = { adsb: "ADS-B", camera: "CAM", remoteid: "RID" };
+  const head = el("div", "srow head");
+  head.append(el("i"), el("div", null, "Sensor"), el("span", null, "Rate"), el("span", null, "Max reach"), el("span", null, "Last"));
+  $("sensor-rows").replaceChildren(head, ...(S.snap.sensors || []).map((x) => {
+    const b = el("button", "srow");
+    b.type = "button";
+    b.dataset.id = x.id;
+    b.title = `${x.id}: ${sensorStatusText(x)}. Click for details.`;
+    const reach = x.reach_m && !x.id.startsWith("net-") ? Math.max(...x.reach_m) : 0;
+    const who = el("div");
+    who.append(el("b", null, x.id.toUpperCase()), el("small", null, short[x.type] || x.type));
+    b.append(el("i", `dot ${x.status}`), who,
+      el("span", null, x.status === "live" ? `${fmtNum(x.rate, x.rate < 10 ? 1 : 0)}/s` : sensorWord(x.status)),
+      el("span", null, reach ? fmt("rng", reach) : "-"),
+      el("span", null, x.age_s == null ? "-" : `${fmtNum(x.age_s, x.age_s < 10 ? 1 : 0)} s`));
+    return b;
+  }));
+}
+
+function bindOverview() {
+  renderScopeRange();
+  const hoverTrack = (e) => {
+    const b = e.target.closest("[data-id]");
+    const t = b && S.snap && S.snap.tracks.find((x) => x.id === b.dataset.id);
+    setHover(t ? t.id : null);
+    if (t) showTip(e, name(t), `${fmt("rng", t.range_m)} at ${bearingText(t.bearing_deg)}, ${fmt("alt", t.alt_m)}, ${STATUS[status(t)].toLowerCase()}`);
+    else $("tip").hidden = true;
+  };
+  const leave = () => { $("tip").hidden = true; setHover(null); };
+  const scope = $("scope");
+  scope.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-id]");
+    if (b) select("track", b.dataset.id, { reveal: true });
+  });
+  scope.addEventListener("mousemove", hoverTrack);
+  scope.addEventListener("mouseleave", leave);
+  const hist = $("hist");
+  hist.addEventListener("mousemove", (e) => {
+    const b = e.target.closest("[data-bin]");
+    if (!b || !S.histCounts) { $("tip").hidden = true; return; }
+    const i = +b.dataset.bin, c = S.histCounts[i];
+    const band = i === 0 ? "suspect" : i === 9 ? "trusted" : "checking";
+    showTip(e, `P ${(i / 10).toFixed(1)} to ${((i + 1) / 10).toFixed(1)}`, `${c} track${c === 1 ? "" : "s"} (${band})`);
+  });
+  hist.addEventListener("mouseleave", () => { $("tip").hidden = true; });
+  const rate = $("rate");
+  rate.addEventListener("mousemove", (e) => {
+    const gm = S.rateGeom;
+    if (!gm || !gm.vals.length || !S.snap) return;
+    const r = rate.getBoundingClientRect();
+    const i = Math.floor((e.clientX - r.left - gm.L) / gm.bw);
+    const cross = rate.querySelector(".cross");
+    if (i < 0 || i >= gm.vals.length) { $("tip").hidden = true; cross.setAttribute("visibility", "hidden"); return; }
+    const xc = gm.L + (i + 0.5) * gm.bw;
+    cross.setAttribute("x1", xc);
+    cross.setAttribute("x2", xc);
+    cross.setAttribute("visibility", "visible");
+    const ms = S.snap.ts - (gm.vals.length - i) * 5000;
+    showTip(e, `${fmtTime(ms)}Z`, `${fmtNum(gm.vals[i], 1)} messages per second`);
+  });
+  rate.addEventListener("mouseleave", () => { $("tip").hidden = true; const c = rate.querySelector(".cross"); if (c) c.setAttribute("visibility", "hidden"); });
+  $("sensor-rows").addEventListener("click", (e) => {
+    const r = e.target.closest(".srow[data-id]");
+    if (r) select("sensor", r.dataset.id);
+  });
+  const blocks = $("blocks");
+  blocks.addEventListener("click", (e) => {
+    const b = e.target.closest(".blk");
+    if (b) select("track", b.dataset.id, { reveal: true });
+  });
+  blocks.addEventListener("mouseover", (e) => {
+    const b = e.target.closest(".blk");
+    if (b) setHover(b.dataset.id);
+  });
+  blocks.addEventListener("mouseout", (e) => {
+    const to = e.relatedTarget;
+    if (!(to && to.closest && to.closest(".blk"))) setHover(null);
+  });
+}
+
+// ---------- data blocks on the map ----------
+// Each track gets an HTML label tied to its symbol by a leader line, the way radar
+// displays draw them. Anything that needs attention shows the full block (callsign,
+// trust, altitude, speed, climb arrow); trusted traffic shows just the callsign. Each
+// block takes one of four corners around its symbol and keeps it while it fits, so
+// labels don't jump around or cover each other or other aircraft.
+const SLOTS = [[1, -1], [1, 1], [-1, -1], [-1, 1]];  // NE, SE, NW, SW of the symbol
+const toWindow = (scene, pos) => (Cesium.SceneTransforms.worldToWindowCoordinates
+  || Cesium.SceneTransforms.wgs84ToWindowCoordinates)(scene, pos);
+function updateBlock(rec) {
+  const t = rec.data;
+  if (!rec.blk) {
+    const div = el("div", "blk");
+    div.dataset.id = t.id;
+    const line = svg("line", {});
+    $("blocks").append(div);
+    $("leaders").append(line);
+    rec.blk = { div, line, slot: 0, w: 0, h: 0, sig: "" };
+  }
+  const b = rec.blk, key = status(t);
+  const hot = selected("track", t.id) || S.hover === t.id;
+  const full = hot || key !== "trusted";
+  b.show = !rec.hidden && (S.layers.labels || hot);
+  b.prio = hot ? 0 : { suspect: 1, checking: 2, noid: 3, trusted: 4 }[key];
+  const st = key === "noid" ? "no ID" : t.trust ? `${{ suspect: "suspect", checking: "checking", trusted: "trusted" }[key]} ${fmtPct(t.trust.p_genuine)}` : "";
+  const climb = (t.vrate_mps || 0) > 1 ? "  ↑" : (t.vrate_mps || 0) < -1 ? "  ↓" : "";
+  const l2 = `${fmt("alt", t.alt_m)}  ${fmt("spd", t.speed_mps)}${climb}`;
+  const sig = [full, hot, key, name(t), st, l2].join("|");
+  b.div.className = `blk s-${key} ${full ? "full" : "compact"}${hot ? " hot" : ""}`;
+  if (sig !== b.sig) {
+    b.sig = sig;
+    b.w = 0;  // measure again before the next placement
+    if (full) {
+      const l1 = el("div", "l1");
+      l1.append(el("b", null, name(t)), el("span", "st", st));
+      b.div.replaceChildren(l1, el("div", "l2", l2));
+    } else {
+      b.div.replaceChildren(document.createTextNode(name(t)));
+    }
+  }
+  b.line.setAttribute("stroke", COLOR[key]);
+  b.line.setAttribute("stroke-opacity", full ? "0.85" : "0.35");
+}
+function hideBlock(b) {
+  if (b.div.style.display === "none") return;
+  b.div.style.display = "none";
+  b.line.style.display = "none";
+}
+function slotRect(p, s, b) {
+  const [sx, sy] = SLOTS[s];
+  return { x: sx > 0 ? p.x + 16 : p.x - 16 - b.w, y: sy < 0 ? p.y - 12 - b.h : p.y + 12, w: b.w, h: b.h };
+}
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+function placeBlocks() {
+  if (!S.tracks.size) return;
+  const v = S.viewer, scene = v.scene;
+  const far = v.camera.positionCartographic.height > 400000;
+  const occ = is2D() ? null : new Cesium.EllipsoidalOccluder(Cesium.Ellipsoid.WGS84, v.camera.positionWC);
+  const W = scene.canvas.clientWidth, H = scene.canvas.clientHeight;
+  const items = [];
+  for (const rec of S.tracks.values()) {
+    const b = rec.blk;
+    if (!b) continue;
+    let p = null;
+    if (b.show && !far) {
+      const pos = deadReckon(rec, 0);
+      if (!occ || occ.isPointVisible(pos)) p = toWindow(scene, pos);
+    }
+    if (!p || p.x < 0 || p.y < 0 || p.x > W || p.y > H) { hideBlock(b); continue; }
+    items.push({ rec, p, sym: { x: p.x - 9, y: p.y - 9, w: 18, h: 18 } });
+  }
+  const placed = items.map((it) => it.sym);  // symbols are obstacles too
+  items.sort((a, c) => a.rec.blk.prio - c.rec.blk.prio);
+  for (const { rec, p, sym } of items) {
+    const b = rec.blk;
+    if (!b.w) { b.div.style.display = ""; b.w = b.div.offsetWidth; b.h = b.div.offsetHeight; }
+    let choice = null;
+    for (const s of [b.slot, 0, 1, 2, 3]) {
+      const r = slotRect(p, s, b);
+      if (r.x < 0 || r.y < 0 || r.x + r.w > W || r.y + r.h > H) continue;
+      if (!placed.some((q) => q !== sym && overlaps(q, r))) { choice = [s, r]; break; }
+    }
+    if (!choice) {
+      if (b.prio >= 4) { hideBlock(b); continue; }  // a crowded trusted label can wait
+      choice = [b.slot, slotRect(p, b.slot, b)];
+    }
+    const [slot, r] = choice;
+    b.slot = slot;
+    placed.push(r);
+    b.div.style.display = "";
+    b.div.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)`;
+    const [sx, sy] = SLOTS[slot];
+    const ex = sx > 0 ? r.x : r.x + r.w, ey = sy < 0 ? r.y + r.h : r.y;  // the corner nearest the symbol
+    const d = Math.hypot(ex - p.x, ey - p.y) || 1;
+    b.line.setAttribute("x1", (p.x + ((ex - p.x) * 10) / d).toFixed(1));
+    b.line.setAttribute("y1", (p.y + ((ey - p.y) * 10) / d).toFixed(1));
+    b.line.setAttribute("x2", ex.toFixed(1));
+    b.line.setAttribute("y2", ey.toFixed(1));
+    b.line.style.display = "";
+  }
+}
+
+// What the map camera is doing, under the range readout.
+function updateView() {
+  const c = S.viewer.camera;
+  $("view-info").textContent = `VIEW ${is2D() ? "2D" : "3D"}  HDG ${bearingText(Cesium.Math.toDegrees(c.heading))}  EYE ${fmt("rng", c.positionCartographic.height)}`;
+}
+
 // ---------- live connection ----------
 function connect() {
   const link = $("link");
@@ -780,6 +1234,7 @@ function onSnapshot(snap) {
   for (const [id, rec] of S.tracks) {
     if (seen.has(id)) continue;
     for (const e of [rec.entity, rec.mark, rec.trail, rec.leader, rec.drop]) S.viewer.entities.remove(e);
+    if (rec.blk) { rec.blk.div.remove(); rec.blk.line.remove(); }
     S.tracks.delete(id);
     if (selected("track", id)) select(null);
   }
@@ -851,12 +1306,7 @@ function restyle(rec) {
   b.scale = hot ? 1.25 : 1;
   rec.mark.billboard.image = markIcon(key === "suspect" || key === "noid" ? key : "", sel);
   rec.mark.billboard.scale = hot ? 1.15 : 1;
-  // Data blocks, the way radar displays do it: the full block (altitude and speed) for
-  // anything that needs attention, just the callsign for trusted traffic.
-  const full = hot || key !== "trusted";
-  rec.entity.label.show = S.layers.labels || hot;
-  rec.entity.label.text = full ? `${name(t)}\n${fmt("alt", t.alt_m)}  ${fmt("spd", t.speed_mps)}` : name(t);
-  rec.entity.label.fillColor = key === "suspect" ? color : Cesium.Color.fromCssColorString(full ? COLOR.ink : "#a9b4bf");
+  rec.entity.label.show = false;  // labels are HTML data blocks (updateBlock)
   rec.trail.show = S.layers.trails || sel;
   rec.trail.polyline.width = sel ? 2.5 : 1.5;
   rec.trail.polyline.material = color.withAlpha(sel ? 0.9 : 0.35);
@@ -866,6 +1316,7 @@ function restyle(rec) {
   rec.hidden = maskedOut(t);
   rec.entity.show = rec.mark.show = !rec.hidden;
   if (rec.hidden) rec.trail.show = rec.leader.show = rec.drop.show = false;
+  updateBlock(rec);
 }
 function restyleAll() { for (const rec of S.tracks.values()) restyle(rec); updateSelectionOverlays(); }
 
@@ -919,7 +1370,8 @@ function select(kind, id, opts = {}) {
     S.chartHover = {};
   }
   S.sel = next;
-  $("right").hidden = !next;
+  $("overview").hidden = !!next;
+  $("inspector").hidden = !next;
   restyleAll();
   renderAll();
   if (next && kind === "track") {
@@ -1002,7 +1454,7 @@ function renderAll() {
   renderEvents();
   renderPlayback();
   renderNote();
-  renderProfile();
+  renderOverview();
   // the map frame turns red while anything on screen is a suspected spoof
   $("mapwrap").classList.toggle("alarm", shownTracks().some((t) => status(t) === "suspect"));
 }
@@ -1077,7 +1529,7 @@ function renderList() {
 
   const items = rows.map((t) => {
     const key = status(t);
-    const li = el("li", `trk${selected("track", t.id) ? " sel" : ""}${S.hover === t.id ? " hover" : ""}${t.coasting ? " coast" : ""}`);
+    const li = el("li", `trk st-${key}${selected("track", t.id) ? " sel" : ""}${S.hover === t.id ? " hover" : ""}${t.coasting ? " coast" : ""}`);
     li.dataset.id = t.id;
     li.title = `${STATUS[key]}${t.trust ? `, ${fmtPct(t.trust.p_genuine)} likely real` : ""}`;
     const who = el("span", "who");
@@ -1087,13 +1539,9 @@ function renderList() {
     const sub = (t.drone ? [t.type || "Remote ID"] : [t.icao && t.icao.toUpperCase(), t.type]).filter(Boolean);
     if (t.coasting) sub.push(`no update ${Math.round(t.age_s)} s`);
     who.append(cs, el("span", "sub", sub.join(" · ") || "camera only"));
-    const threat = el("span", "tbar");
+    const threat = el("span", `tbar${t.threat.score >= 50 ? " hi" : ""}`);
     threat.title = t.threat.reasons.map((r) => `${r.text} (+${Math.round(r.points)})`).join("\n") || "Nothing unusual";
-    const bar = el("span", "bar");
-    const fill = el("i");
-    fill.style.width = `${t.threat.score}%`;
-    bar.append(fill);
-    threat.append(bar, el("span", "v", Math.round(t.threat.score)));
+    threat.append(cellBar(t.threat.score / 100), el("span", "v", Math.round(t.threat.score)));
     li.append(glyph(key, 12, t.drone), who, el("span", "num", fmt("alt", t.alt_m).split(" ")[0]),
       el("span", "num", fmt("rng", t.range_m).split(" ")[0]), threat);
     return li;
@@ -1172,9 +1620,12 @@ function trackInspector(t) {
   const out = [head(glyph(key, 20, t.drone), name(t), t.drone ? ["Drone, Remote ID", t.type].filter(Boolean).join(" · ")
     : [t.icao && t.icao.toUpperCase(), t.registration, t.type].filter(Boolean).join(" · ") || "No identity broadcast")];
 
-  const st = el("div", `status ${key}`);
-  st.append(el("b", null, STATUS[key]), el("span", null, t.coasting ? `no update for ${Math.round(t.age_s)} s`
+  const st = el("div", `status ${key}${t.trust ? "" : " plain"}`);
+  const words = el("div");
+  words.append(el("b", null, STATUS[key]), el("span", null, t.coasting ? `no update for ${Math.round(t.age_s)} s`
     : t.trust ? `${fmtPct(t.trust.p_genuine)} likely real` : "nothing to check"));
+  if (t.trust) st.append(ring(t.trust.p_genuine, COLOR[key]));
+  st.append(words);
   out.push(st);
 
   const actions = el("div", "actions");
@@ -1235,11 +1686,7 @@ function trackInspector(t) {
     const ol = el("ol", "reasons");
     for (const r of t.threat.reasons) {
       const li = el("li");
-      const bar = el("span", "bar");
-      const fill = el("i");
-      fill.style.width = `${Math.min(r.points / 40, 1) * 100}%`;
-      bar.append(fill);
-      li.append(el("span", "t", r.text), bar, el("span", "p", `+${Math.round(r.points)}`));
+      li.append(el("span", "t", r.text), cellBar(r.points / 40), el("span", "p", `+${Math.round(r.points)}`));
       ol.append(li);
     }
     threat.append(ol);
@@ -1348,7 +1795,9 @@ function chart({ key, points, yMin, yMax, ticks, refs = [], fmtY, readoutUnit = 
   if (inWin.length < 2) {
     g.append(svg("text", { x: (L + W) / 2, y: H / 2, "text-anchor": "middle" }, empty));
   } else {
-    g.append(svg("path", { class: "ln", d: inWin.map(([ms, v], i) => `${i ? "L" : "M"}${x(ms).toFixed(1)},${y(v).toFixed(1)}`).join("") }));
+    const line = inWin.map(([ms, v], i) => `${i ? "L" : "M"}${x(ms).toFixed(1)},${y(v).toFixed(1)}`).join("");
+    g.append(svg("path", { class: "area", d: `${line}L${x(inWin[inWin.length - 1][0]).toFixed(1)},${H - B}L${x(inWin[0][0]).toFixed(1)},${H - B}Z` }),
+      svg("path", { class: "ln", d: line }));
     const cross = svg("line", { class: "cross", y1: T, y2: H - B, visibility: "hidden" });
     const dot = svg("circle", { class: "pt", r: 3, visibility: "hidden" });
     g.append(cross, dot);
@@ -1383,7 +1832,7 @@ function renderEvents() {
   const label = Object.fromEntries(EVENT_KINDS);
   const rows = alerts.map((a) => {
     const go = (a.track_id && S.tracks.has(a.track_id)) || (a.kind === "unidentified" && S.cameraSensor);
-    const li = el("li", `evt${go ? " go" : ""}`);
+    const li = el("li", `evt e-${a.kind}${go ? " go" : ""}`);
     li.dataset.kind = a.kind;
     if (a.track_id) li.dataset.track = a.track_id;
     li.title = go ? "Click to open" : "This track is no longer in view";
@@ -1392,6 +1841,7 @@ function renderEvents() {
     return li;
   });
   $("event-list").replaceChildren(...rows);
+  $("event-count").textContent = rows.length ? `${rows.length} kept` : "";
   $("event-empty").hidden = rows.length > 0;
   renderTimeline();
 }
@@ -1413,6 +1863,10 @@ function renderTimeline() {
       svg("text", { class: "lane-name", x: 12, y: yc + 3 }, label));
   });
   kids.push(svg("line", { class: "axis", x1: L, x2: W - R, y1: H - B, y2: H - B }));
+  for (let m = 1; m < 15; m++) {
+    if (m % 5) kids.push(svg("line", { class: "minor", x1: x(now - m * 60000), x2: x(now - m * 60000), y1: H - B, y2: H - B + 2 }));
+  }
+  kids.push(svg("line", { class: "now", x1: x(now), x2: x(now), y1: 2, y2: H - B }));
   for (const m of [15, 10, 5, 0]) {
     const xm = x(now - m * 60000);
     kids.push(svg("line", { class: "axis", x1: xm, x2: xm, y1: H - B, y2: H - B + 4 }),
@@ -1423,7 +1877,8 @@ function renderTimeline() {
   for (const a of S.snap.alerts.filter(alertShown)) {
     if (now - a.ts > TIMELINE_MS || !(a.kind in lane)) continue;
     const yc = 2 + laneH * (lane[a.kind] + 0.5);
-    const mark = svg("rect", { class: "ev", x: x(a.ts) - 2, y: yc - 6, width: 4, height: 12, fill: EVENT_COLOR[a.kind] });
+    const xe = x(a.ts);
+    const mark = svg("path", { class: "ev", d: `M${xe} ${yc - 6}L${xe + 4.5} ${yc}L${xe} ${yc + 6}L${xe - 4.5} ${yc}Z`, fill: EVENT_COLOR[a.kind] });
     mark.addEventListener("mousemove", (e) => {
       tip.replaceChildren(el("b", null, `${fmtTime(a.ts)}Z  `), document.createTextNode(a.message));
       tip.hidden = false;
@@ -1450,6 +1905,34 @@ function renderPlayback() {
     return b;
   }));
 }
+
+// Overview panels fold away when you click their title, so the right column fits the
+// screen with the panels you actually use. The choice is saved in the browser.
+function setupCollapse() {
+  const closed = new Set(JSON.parse(localStorage.getItem("tessera.collapsed") || "[]"));
+  for (const box of document.querySelectorAll("#overview > .box")) {
+    const head = box.querySelector(".phead");
+    const name = head.querySelector("h2").textContent;
+    const apply = () => {
+      box.classList.toggle("collapsed", closed.has(name));
+      head.setAttribute("aria-expanded", String(!closed.has(name)));
+    };
+    head.classList.add("fold");
+    head.tabIndex = 0;
+    head.title = "Click to fold or unfold this panel";
+    head.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;  // the scope's range buttons do their own thing
+      closed.has(name) ? closed.delete(name) : closed.add(name);
+      localStorage.setItem("tessera.collapsed", JSON.stringify([...closed]));
+      apply();
+    });
+    head.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target === head) head.click();
+    });
+    apply();
+  }
+}
+setupCollapse();
 
 init().catch((e) => {
   console.error(e);

@@ -24,7 +24,7 @@
     </div>
     <div class="seg">
       <span class="lbl">Data time</span>
-      <span id="clock" class="val mono">--:--:--Z</span>
+      <span id="clock" class="val">--:--:--Z</span>
     </div>
     <div class="seg sensors">
       <span class="lbl">Sensors</span>
@@ -32,7 +32,7 @@
     </div>
     <div class="seg" title="How long the server took to fuse the last update: tracker, trust checks, threat scores and the snapshot">
       <span class="lbl">Fusion</span>
-      <span id="fusion" class="val mono">-</span>
+      <span id="fusion" class="val">-</span>
     </div>
     <div class="spacer"></div>
     <button id="privacy" class="btn" type="button" aria-pressed="false"
@@ -50,28 +50,32 @@
 
   <main>
     <aside id="left" class="panel" aria-label="Tracks">
-      <div class="phead">
-        <h2>Tracks</h2>
-        <span id="track-count" class="count mono">0</span>
-      </div>
-      <div class="search">
-        <input id="search" type="search" placeholder="Search callsign, ICAO, type" autocomplete="off" spellcheck="false">
-        <kbd>/</kbd>
-      </div>
-      <div id="filters" class="filters" role="radiogroup" aria-label="Filter by status"></div>
-      <div id="cols" class="cols" role="row">
-        <span></span>
-        <button type="button" data-sort="name">Track</button>
-        <button type="button" data-sort="alt">Alt</button>
-        <button type="button" data-sort="range">Rng</button>
-        <button type="button" data-sort="threat">Threat</button>
-      </div>
-      <ol id="track-list" class="rows"></ol>
-      <p id="track-empty" class="empty">Waiting for data</p>
+      <section class="box grow">
+        <div class="phead">
+          <h2>Track table</h2><i class="ticks"></i>
+          <span id="track-count" class="count">0</span>
+        </div>
+        <div class="search">
+          <input id="search" type="search" placeholder="Search callsign, ICAO, type" autocomplete="off" spellcheck="false">
+          <kbd>/</kbd>
+        </div>
+        <div id="filters" class="filters" role="radiogroup" aria-label="Filter by status"></div>
+        <div id="cols" class="cols" role="row">
+          <span></span>
+          <button type="button" data-sort="name">Track</button>
+          <button type="button" data-sort="alt">Alt</button>
+          <button type="button" data-sort="range">Rng</button>
+          <button type="button" data-sort="threat">Threat</button>
+        </div>
+        <ol id="track-list" class="rows"></ol>
+        <p id="track-empty" class="empty">Waiting for data</p>
+      </section>
     </aside>
 
     <section id="mapwrap" aria-label="Map">
       <div id="map"></div>
+      <svg id="leaders" aria-hidden="true"></svg>
+      <div id="blocks"></div>
       <div class="mapctl" role="toolbar" aria-label="Map controls">
         <button type="button" id="btn-home" title="Back to the site view">
           <svg viewBox="0 0 16 16"><path d="M8 2v3M8 11v3M2 8h3M11 8h3"/><circle cx="8" cy="8" r="3"/></svg>
@@ -91,38 +95,68 @@
       <div id="map-note" class="map-note" hidden></div>
       <div id="privacy-badge" class="privacy-badge" hidden>Privacy mode</div>
       <div class="hud">
-        <div id="profile" class="profile" hidden>
-          <div class="phead"><h3>Vertical profile</h3><span id="profile-count" class="hint"></span></div>
-          <svg id="profile-svg" role="img" aria-label="Altitude against range from the site for every track"></svg>
-        </div>
         <div class="readout">
           <span id="cursor" title="Range and bearing from the site to the mouse">RNG --  BRG --</span>
           <span class="scale" title="Map scale"><i id="scale-bar"></i><span id="scale-text"></span></span>
           <span id="cursor-ll" class="ll"></span>
+          <span id="view-info" class="view" title="The map camera: mode, heading and height"></span>
         </div>
       </div>
       <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     </section>
 
-    <aside id="right" class="panel" aria-label="Inspector" hidden>
-      <div id="inspector"></div>
+    <aside id="right" class="panel" aria-label="Overview and inspector">
+      <div id="overview">
+        <section class="box">
+          <div class="phead">
+            <h2>Scope</h2><i class="ticks"></i>
+            <div id="scope-range" class="segmented small" role="group" aria-label="Scope range"></div>
+          </div>
+          <svg id="scope" role="img" aria-label="Every track by range and bearing from the site, north up"></svg>
+          <p id="scope-note" class="foot"></p>
+        </section>
+        <section class="box">
+          <div class="phead"><h2>Picture</h2><i class="ticks"></i></div>
+          <div id="tiles" class="tiles"></div>
+        </section>
+        <section class="box">
+          <div class="phead"><h2>Trust distribution</h2><i class="ticks"></i><span id="hist-n" class="hint"></span></div>
+          <svg id="hist" class="plot" role="img" aria-label="How many tracks sit at each trust level"></svg>
+        </section>
+        <section class="box">
+          <div class="phead"><h2>Vertical profile</h2><i class="ticks"></i><span id="profile-count" class="hint"></span></div>
+          <svg id="profile-svg" class="plot" role="img" aria-label="Altitude against range from the site for every track"></svg>
+        </section>
+        <section class="box">
+          <div class="phead"><h2>Message rate</h2><i class="ticks"></i><span id="rate-now" class="hint"></span></div>
+          <svg id="rate" class="plot" role="img" aria-label="Messages per second from all sensors over the last 5 minutes"></svg>
+        </section>
+        <section class="box">
+          <div class="phead"><h2>Sensors</h2><i class="ticks"></i></div>
+          <div id="sensor-rows" class="srows"></div>
+        </section>
+      </div>
+      <div id="inspector" class="box" hidden></div>
     </aside>
   </main>
 
   <footer id="events">
-    <div id="playback" class="playback" hidden>
-      <span class="lbl">Playback</span>
-      <button type="button" id="btn-play" class="btn" title="Pause or resume (space)">Pause</button>
-      <div id="speeds" class="segmented" role="group" aria-label="Playback speed"></div>
-    </div>
-    <div class="timeline">
-      <div class="phead"><h2>Events</h2><span class="hint">last 15 minutes</span></div>
+    <section id="playback" class="box playback" hidden>
+      <div class="phead"><h2>Playback</h2><i class="ticks"></i></div>
+      <div class="pbody">
+        <button type="button" id="btn-play" class="btn" title="Pause or resume (space)">Pause</button>
+        <div id="speeds" class="segmented" role="group" aria-label="Playback speed"></div>
+      </div>
+    </section>
+    <section class="box timeline">
+      <div class="phead"><h2>Event timeline</h2><i class="ticks"></i><span class="hint">last 15 minutes</span></div>
       <svg id="tl" role="img" aria-label="Events over the last 15 minutes"></svg>
-    </div>
-    <div class="log">
+    </section>
+    <section class="box log">
+      <div class="phead"><h2>Event log</h2><i class="ticks"></i><span id="event-count" class="hint"></span></div>
       <ol id="event-list" class="rows"></ol>
       <p id="event-empty" class="empty">No events yet</p>
-    </div>
+    </section>
   </footer>
   <div id="tip" class="tip" hidden></div>
 

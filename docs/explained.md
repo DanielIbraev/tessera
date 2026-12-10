@@ -135,9 +135,8 @@ Middle: the map.
   hills block the antenna.
 - Click a plane and you also get a dashed circle (where the tracker thinks it really is)
   and dots where it will be in 15, 30, 45 and 60 seconds.
-- The bottom right corner has a side view (height against distance, with a line to
-  where each track will be in a minute), the range and bearing from campus to wherever the
-  mouse points, and a scale bar.
+- The bottom right corner of the map shows the range and bearing from campus to wherever
+  the mouse points, and a scale bar.
 - The corners of the map turn red while any suspected fake is on screen.
 - The blue wedge is the camera's field of view. A blue line from the camera means it sees
   a plane and matched it; an amber dashed line means it sees something no broadcast
@@ -147,7 +146,17 @@ Middle: the map.
 - Buttons on the right: back to campus, north-up, switch between 3D and flat 2D, and a
   Layers menu to turn any of the above on or off.
 
-Right column (opens when you click a plane): its altitude, speed, heading, climb rate and
+Right column, when nothing is selected: an overview of the whole picture.
+- A radar-style scope: every track by distance and direction from campus, north up.
+- Four headline numbers: how many tracks, what share are trusted, how long the server
+  took to process the last update, and how many messages per second are coming in.
+- A histogram of trust scores. A healthy sky piles up on the right.
+- A side view: height against distance, with a line to where each track will be in a
+  minute. Low, close and descending stands out.
+- Messages per second over the last five minutes, and one row per sensor.
+Click any panel's title to fold it away.
+
+Right column when you click a plane: its altitude, speed, heading, climb rate and
 distance; a chart of its trust score over the last five minutes; a bar for each trust
 check; the threat reasons with the points each one adds; an altitude chart; and its
 identity (squawk code, which sensors see it, which zones it's in). The trust bars are what
