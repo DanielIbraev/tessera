@@ -34,6 +34,9 @@ const LAYERS = [
   ["coverage", "Camera view", "Field of view, and what the camera sees right now"],
   ["zones", "Zones", "Geofences from the site config"],
 ];
+// Only offered with a Cesium ion token, and off by default: Google's photorealistic 3D
+// tiles look like the real campus but are heavy and count against the ion account's quota.
+const PHOTOREAL_LAYER = ["photoreal", "Photoreal 3D", "Google's photorealistic 3D city model instead of the flat basemap"];
 const SENSOR_TYPES = { adsb: "ADS-B receiver", camera: "AI camera", remoteid: "Remote ID scanner" };
 const SQUAWKS = { 7500: "hijack", 7600: "radio failure", 7700: "emergency" };
 const TIMELINE_MS = 15 * 60 * 1000;
@@ -60,12 +63,12 @@ const S = {
   hover: null, follow: false,
   filter: "all", sort: { key: "threat", asc: false }, query: "", visible: [],
   units: localStorage.getItem("tessera.units") || "aviation",
-  layers: Object.assign(Object.fromEntries(LAYERS.map(([k]) => [k, true])),
+  layers: Object.assign(Object.fromEntries(LAYERS.map(([k]) => [k, true])), { photoreal: false },
     JSON.parse(localStorage.getItem("tessera.layers") || "{}")),
   answerKey: null, truth: false,
   history: null, historyFor: null, historyAt: 0,
   chartHover: {},         // chart key -> time under the mouse, so it survives re-renders
-  privacy: false, masks: [], buildings: null,
+  privacy: false, masks: [], buildings: null, photoreal: null,
   scopeIdx: +(localStorage.getItem("tessera.scope") || 3),  // which range ring the scope reaches
   reachKey: "", reachEnts: [], selEnts: null,
 };
@@ -342,7 +345,7 @@ function bindControls() {
     layersBtn.setAttribute("aria-expanded", String(open));
   });
   const box = $("layer-list");
-  for (const [key, label, hint] of LAYERS) {
+  for (const [key, label, hint] of S.cfg.cesium_token ? [...LAYERS, PHOTOREAL_LAYER] : LAYERS) {
     const row = el("label");
     const input = el("input");
     input.type = "checkbox";
@@ -359,8 +362,8 @@ function bindControls() {
     box.append(row);
   }
   box.append(el("p", "note", S.cfg.cesium_token
-    ? "Basemap: Cesium ion imagery and terrain."
-    : "Basemap: OpenStreetMap. Add CESIUM_ION_TOKEN to .env for satellite imagery and 3D terrain."));
+    ? "Basemap: Cesium ion imagery and terrain, or Photoreal 3D when ticked."
+    : "Basemap: OpenStreetMap. Add CESIUM_ION_TOKEN to .env for satellite imagery, 3D terrain and Photoreal 3D."));
 
   $("btn-play").addEventListener("click", () => setPlayback({ paused: !(S.playback && S.playback.paused) }));
   $("privacy").addEventListener("click", () => setPrivacy(!S.privacy));
@@ -539,8 +542,39 @@ function applyLayers() {
   for (const z of S.zoneEnts) z.fill.show = z.edge.show = z.label.show = L.zones;
   for (const e of S.rays) e.show = L.coverage;
   for (const e of S.reachEnts) e.show = L.reach;
+  applyBasemap();
   restyleAll();
   renderProfile();
+}
+
+// Which ground to draw: the flat imagery with grey OSM buildings, or Google's photoreal
+// 3D tiles. The photoreal tiles already contain the ground, so the globe is hidden under
+// them. They load only the first time they are switched on, to save quota. Privacy mode
+// hides both, so a screenshot can't be placed on a real map.
+async function applyBasemap() {
+  const v = S.viewer;
+  const photo = !!(S.cfg.cesium_token && S.layers.photoreal) && !S.privacy;
+  if (photo && !S.photoreal) {
+    S.photoreal = "loading";
+    try {
+      // No geocoder is used at all, which Google's terms allow.
+      S.photoreal = v.scene.primitives.add(
+        await Cesium.createGooglePhotorealistic3DTileset({ onlyUsingWithGoogleGeocoder: true }));
+    } catch (e) {
+      console.warn("Photoreal 3D tiles failed to load (is the asset on your ion account?)", e);
+      S.photoreal = null;
+      S.layers.photoreal = false;
+      const box = document.querySelector('[data-layer="photoreal"]');
+      if (box) box.checked = false;
+      return applyBasemap();
+    }
+    return applyBasemap();  // the toggle may have changed while it loaded
+  }
+  if (S.photoreal === "loading") return;
+  if (S.photoreal) S.photoreal.show = photo;
+  v.scene.globe.show = !photo;
+  for (let i = 0; i < v.imageryLayers.length; i++) v.imageryLayers.get(i).show = !S.privacy;
+  if (S.buildings) S.buildings.show = !photo && !S.privacy;
 }
 
 // ---------- map overlays ----------
@@ -674,9 +708,7 @@ function drawReach(sensors) {
 // the picture can't be placed on a real map, and drops every aircraft inside the masks.
 function setPrivacy(on) {
   S.privacy = on;
-  const v = S.viewer;
-  for (let i = 0; i < v.imageryLayers.length; i++) v.imageryLayers.get(i).show = !on;
-  if (S.buildings) S.buildings.show = !on;
+  applyBasemap();
   $("privacy").setAttribute("aria-pressed", String(on));
   $("privacy-badge").hidden = !on;
   clearCursor();

@@ -119,6 +119,13 @@ score from 0 to 100. Click a column header to sort by it.
 
 Middle: the map.
 
+- The ground under the planes is downloaded map imagery, never live. Without a Cesium ion
+  token it is a flat, dimmed street map. With a free token in `.env` it becomes satellite
+  imagery on real terrain with grey 3D buildings, and Layers gains a Photoreal 3D switch
+  that swaps in Google's photorealistic 3D model of the area (it looks like Google Earth,
+  but uses up the account's monthly allowance faster, so it starts off). The Raspberry Pis
+  don't change the map: they supply the planes and drones drawn on top of it.
+
 - Each plane is a chevron pointing where it's heading. Trusted planes are a solid teal
   chevron, planes still being checked are an amber outline, suspected fakes sit inside a
   red diamond, and anything without an ID sits inside a gray circle. Shape and color both

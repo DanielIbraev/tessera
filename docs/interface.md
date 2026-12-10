@@ -61,6 +61,8 @@ so it never rests on color alone:
 | Blue ray | the camera saw something and matched it to a track; the ray ends at that track | nothing |
 | Amber dashed ray | the camera saw something no broadcast explains. A camera measures direction, not distance, so the ray just runs 6 km along the bearing | nothing |
 | Zone | geofences from the site config. The fill brightens and the label shows a count while tracks are inside | toggle in Layers |
+| Basemap | with no `CESIUM_ION_TOKEN` in `.env`: dimmed OpenStreetMap streets. With a token: Cesium ion satellite imagery, world terrain and grey 3D OSM buildings | nothing |
+| Photoreal 3D | only offered in Layers when there is a token; off by default. Google's photorealistic 3D tiles through Cesium ion, loaded the first time it is ticked (they count against the ion account's quota). Replaces the imagery, terrain and grey buildings while on | toggle in Layers. Privacy mode hides it like the rest of the basemap |
 | Home button | the site origin | flies back to the default view |
 | North button | camera heading; the arrow rotates with the map | turns the map back to north-up |
 | 3D / 2D button | current scene mode | switches between the tilted 3D view and a flat 2D map |
