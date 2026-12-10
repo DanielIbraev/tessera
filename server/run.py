@@ -1,0 +1,171 @@
+"""Start Tessera: fusion pipeline + web map, from one of three sources.
+
+    python -m server.run                         # simulated campus day with spoofs
+    python -m server.run --source replay --file data/raw/day1.jsonl.gz --speed 4
+    python -m server.run --source live           # real sensors over MQTT
+
+Then open http://127.0.0.1:8000
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import time
+from contextlib import asynccontextmanager
+
+from server.api.app import AppState, broadcast, create_app
+from server.common.site import ROOT, load_site
+from server.pipeline import Pipeline
+from server.sources import camera_from_site, load_rssi_model, sim_detections, sim_truth
+
+
+def build_sim(args, site):
+    """A simulated day, with a camera calibrated on a *different* simulated day and a
+    signal model fitted on a clean day, the way it will work for real."""
+    from server.trust.calibrate import auto_calibrate
+    from server.trust.evaluate import fit_rssi_on_clean_day
+    from server.trust.sim import simulate
+
+    sim = simulate(args.seed)
+    print("calibrating the simulated camera on a previous simulated day...")
+    phone_camera, _ = camera_from_site(site)
+    calib = auto_calibrate(simulate(args.seed + 100).frames, phone_camera)
+    print(f"  camera: {calib.summary()}")
+    rssi = fit_rssi_on_clean_day(args.seed)
+    start_ms = int(time.time() * 1000) - int(args.start_at * 1000)
+    detections = sim_detections(sim, site, start_ms)
+    truth = sim_truth(sim)
+    key = {}
+    callsign_of = {d["id_hint"]: d.get("callsign") for d in detections if d.get("id_hint")}
+    for icao, kind in truth.items():
+        key[icao] = {"kind": kind, "callsign": callsign_of.get(icao)}
+    print("answer key (spoofed aircraft):", ", ".join(f"{v['callsign']}={v['kind']}" for v in key.values()))
+    pipeline = Pipeline(site, rssi_model=rssi, camera=calib.camera, camera_calibrated=True, mode="sim")
+    return pipeline, detections, key
+
+
+async def play(detections, pipeline, speed: float, start_at_s: float, loop: bool):
+    """Feed recorded/simulated detections in real time (times speed)."""
+    if not detections:
+        print("nothing to play")
+        return
+    offset_ms = 0
+    span_ms = detections[-1]["ts"] - detections[0]["ts"] + 1000
+    while True:
+        t0_data = detections[0]["ts"] / 1000.0 + start_at_s
+        t0_wall = time.monotonic()
+        for d in detections:
+            if offset_ms:
+                d = {**d, "ts": d["ts"] + offset_ms}
+            due = (d["ts"] - offset_ms) / 1000.0 - t0_data
+            if due > 0:
+                delay = due / speed - (time.monotonic() - t0_wall)
+                if delay > 0:
+                    await asyncio.sleep(delay)
+            pipeline.ingest(d)
+        if not loop:
+            print("replay finished")
+            return
+        offset_ms += span_ms
+        start_at_s = 0.0
+        print("replay looping")
+
+
+async def ticker(state, pipeline, mqtt_client=None):
+    from server.common import bus
+    while True:
+        await asyncio.sleep(0.5)
+        pipeline.tick()
+        snap = pipeline.snapshot()
+        await broadcast(state, json.dumps(snap, separators=(",", ":")))
+        if mqtt_client is not None:
+            bus.publish(mqtt_client, bus.TRACKS, {**snap, "tracks": [
+                {k: v for k, v in t.items() if k != "trail"} for t in snap["tracks"]]})
+            for a in pipeline.new_alerts:
+                bus.publish(mqtt_client, bus.ALERTS, a)
+        pipeline.new_alerts.clear()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Start the Tessera pipeline and web map")
+    ap.add_argument("--source", choices=["sim", "replay", "live"], default="sim")
+    ap.add_argument("--file", help="recording for --source replay (.jsonl or .jsonl.gz)")
+    ap.add_argument("--speed", type=float, default=1.0, help="replay speed multiplier")
+    ap.add_argument("--start-at", type=float, default=None,
+                    help="skip this many seconds into the data (sim default 300)")
+    ap.add_argument("--seed", type=int, default=0, help="which simulated day")
+    ap.add_argument("--no-loop", action="store_true")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8000)
+    args = ap.parse_args(argv)
+
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(ROOT / ".env")
+    except ImportError:
+        pass
+    site = load_site()
+    print(f"site: {site.source_path}")
+    answer_key = None
+    detections = []
+    if args.source == "sim":
+        args.start_at = 300.0 if args.start_at is None else args.start_at
+        pipeline, detections, answer_key = build_sim(args, site)
+    else:
+        camera, calibrated = camera_from_site(site)
+        rssi = load_rssi_model()
+        print(f"camera calibrated: {calibrated}; signal model: {'yes' if rssi else 'not fitted yet'}")
+        pipeline = Pipeline(site, rssi_model=rssi, camera=camera, camera_calibrated=calibrated,
+                            mode=args.source)
+        if args.source == "replay":
+            if not args.file:
+                ap.error("--source replay needs --file")
+            from server.common.recording import load_sorted
+            detections = load_sorted(args.file)
+            print(f"loaded {len(detections)} detections from {args.file}")
+    args.start_at = args.start_at or 0.0
+
+    site_public = site.public_dict()
+    if pipeline.camera is not None:  # show where the camera really points
+        h, t, r = pipeline.camera.angles
+        for s in site_public["sensors"]:
+            if s.get("type") == "camera":
+                s.update(heading_deg=round(h, 2), tilt_deg=round(t, 2),
+                         hfov_deg=round(pipeline.camera.hfov_deg, 2),
+                         calibrated=pipeline.camera_calibrated)
+    state = AppState(site_public=site_public, mode=args.source,
+                     cesium_token=os.getenv("CESIUM_ION_TOKEN", ""), answer_key=answer_key)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        tasks = []
+        mqtt_client = None
+        if args.source == "live":
+            from server.common import bus
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue = asyncio.Queue()
+            mqtt_client = bus.connect("tessera-server", subscribe=[bus.DETECTIONS],
+                                      on_message=lambda topic, msg: loop.call_soon_threadsafe(queue.put_nowait, msg))
+
+            async def consume():
+                while True:
+                    pipeline.ingest(await queue.get())
+            tasks.append(asyncio.create_task(consume()))
+        else:
+            tasks.append(asyncio.create_task(
+                play(detections, pipeline, args.speed, args.start_at, loop=not args.no_loop)))
+        tasks.append(asyncio.create_task(ticker(state, pipeline, mqtt_client)))
+        yield
+        for t in tasks:
+            t.cancel()
+
+    import uvicorn
+    print(f"open http://{args.host}:{args.port}")
+    uvicorn.run(create_app(state, lifespan=lifespan), host=args.host, port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

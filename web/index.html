@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tessera</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='6' height='6' fill='%23257de0'/%3E%3Crect x='9' y='1' width='6' height='6' fill='%2300b894'/%3E%3Crect x='1' y='9' width='6' height='6' fill='%2300b894'/%3E%3Crect x='9' y='9' width='6' height='6' fill='%23f47230'/%3E%3C/svg%3E">
+  <!-- CesiumJS 1.148 from Cesium's official CDN -->
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Cesium.js"></script>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+  <link href="/static/style.css" rel="stylesheet">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="tiles" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="name">TESSERA</span>
+      <span class="sub">airspace mosaic</span>
+    </div>
+    <span id="mode" class="pill">connecting</span>
+    <div class="stats">
+      <div><span class="k">Tracks</span><span class="v" id="st-tracks">0</span></div>
+      <div><span class="k">Suspect</span><span class="v" id="st-suspect">0</span></div>
+      <div><span class="k">Msgs/s</span><span class="v" id="st-rate">0</span></div>
+      <div><span class="k">Camera</span><span class="v" id="st-camera">-</span></div>
+      <div><span class="k">Signal check</span><span class="v" id="st-signal">-</span></div>
+    </div>
+    <div class="right">
+      <button id="answer-key" class="ghost" hidden aria-pressed="false" title="Simulation only: reveal which aircraft are spoofs">Answer key</button>
+      <span id="clock" class="clock">--:--:-- UTC</span>
+      <span id="conn" class="conn" title="WebSocket connection"><i></i><span>offline</span></span>
+    </div>
+  </header>
+  <main>
+    <div id="map"></div>
+    <div id="legend" class="card">
+      <div class="lg"><span class="sw trusted"></span>Trusted</div>
+      <div class="lg"><span class="sw checking"></span>Checking</div>
+      <div class="lg"><span class="sw suspect"></span>Spoof suspected</div>
+      <div class="lg"><span class="sw fence"></span>Geofence</div>
+      <div class="lg"><span class="sw camview"></span>Camera view</div>
+      <div class="lg"><span class="sw ray"></span>Camera sighting, no ID</div>
+    </div>
+    <section id="details" class="card" hidden aria-live="polite"></section>
+    <aside id="sidebar">
+      <section class="panel tracks">
+        <h2>Tracks <span class="hint">ranked by threat</span></h2>
+        <ol id="track-list"></ol>
+        <p id="no-tracks" class="empty">Waiting for aircraft...</p>
+      </section>
+      <section class="panel alerts">
+        <h2>Alerts</h2>
+        <ol id="alert-list"></ol>
+        <p id="no-alerts" class="empty">No alerts yet.</p>
+      </section>
+    </aside>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
