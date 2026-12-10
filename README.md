@@ -11,8 +11,12 @@ broadcasts, so Tessera checks every claimed position against independent physics
 consistency) and gives each track a probability that it's genuine. See
 [RFC 001](docs/rfc-001-trust-layer.md).
 
-> Status: under construction. v1 target is January 15, 2027. The trust layer and camera
-> self-calibration are built and tested in simulation; sensor hardware arrives next.
+> Status: under construction. v1 target is January 15, 2027. The trust layer, camera
+> self-calibration, tracker, live 3D map, public-feed recorder and both Pi scripts are
+> built and tested on simulated and recorded data. Sensor hardware arrives next.
+>
+> New here? [Tessera, explained simply](docs/explained.md) covers what it does, where the
+> sensors go and what the screen shows, without the math.
 
 ## Results so far (simulation)
 
@@ -61,9 +65,35 @@ Pi nodes (ADS-B, camera, Remote ID) --MQTT--> ingest --> TimescaleDB
 cp .env.example .env        # fill in your own values
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # 27 tests, about 10 seconds
-python -m server.trust.evaluate --seeds 5   # simulation + figures into docs/results
-docker compose up -d        # Mosquitto + TimescaleDB, bound to localhost
+python -m pytest            # 70 tests, about 40 seconds
+```
+
+See it run, no hardware needed, then open http://127.0.0.1:8000:
+
+```bash
+python -m server.run        # a simulated half hour over campus, with injected spoofs
+python -m server.run --source replay --speed 4 \
+    --file data/samples/adsb_lol_2026-12-10_sample.jsonl.gz   # 10 min of real traffic
+```
+
+With Docker running (Mosquitto + TimescaleDB, bound to localhost):
+
+```bash
+docker compose up -d
+python -m server.ingest.adsb_feed    # live planes from adsb.lol into MQTT
+python -m server.ingest.to_db        # store everything in TimescaleDB
+python -m server.run --source live
+```
+
+Put a free Cesium ion token in `.env` as `CESIUM_ION_TOKEN` for satellite imagery,
+terrain and 3D buildings; without one the map uses dimmed OpenStreetMap tiles.
+
+Once the sensors have recorded a day, calibrate from it:
+
+```bash
+python -m server.trust.cli calibrate-camera data/raw/day1.jsonl.gz
+python -m server.trust.cli fit-rssi data/raw/day1.jsonl.gz
+python -m server.trust.evaluate --seeds 5   # re-run the simulation study and figures
 ```
 
 ## Code map
@@ -77,6 +107,18 @@ docker compose up -d        # Mosquitto + TimescaleDB, bound to localhost
 | `server/trust/engine.py` | Combines the checks into one P(genuine) per track, with alerts and "why" |
 | `server/trust/sim.py` | Simulated campus airspace with injected ghost and GPS-drift spoofs |
 | `server/trust/evaluate.py` | Runs the simulation, scores it, draws the figures |
+| `server/trust/cli.py` | `calibrate-camera` and `fit-rssi` from a recording; writes the config files |
+| `server/fusion/tracker.py` | Kalman filter per track + Hungarian assignment, written out in numpy |
+| `server/fusion/threat.py` | Explainable 0-100 threat score: geofence, low and slow, loitering, no ID, low trust |
+| `server/pipeline.py` | Tracker + trust + threat in one place; produces the map snapshot and alerts |
+| `server/run.py` | Starts the pipeline and web map from the simulator, a recording, or live MQTT |
+| `server/api/app.py` | FastAPI: serves the map, pushes snapshots over a WebSocket twice a second |
+| `web/` | CesiumJS map: trust-colored aircraft, trails, camera view, geofences, alerts, "why" panel |
+| `server/ingest/adsb_feed.py` | Polls the free adsb.lol / adsb.fi feeds; publishes to MQTT or records to file |
+| `server/ingest/to_db.py` | MQTT to TimescaleDB in batches; exports back to JSON Lines |
+| `server/ingest/sample.py` | Scrubs a recording for publishing (no military, nothing near Westover) |
+| `nodes/adsb/bridge.py` | ADS-B Pi: readsb's aircraft.json to MQTT, keeping signal strength and accuracy fields |
+| `nodes/camera/detect.py` | Camera Pi: on-sensor detections to sky bearings; never saves or sends images |
 
 ## Rules this project follows
 
@@ -87,7 +129,15 @@ docker compose up -d        # Mosquitto + TimescaleDB, bound to localhost
 
 ## Data sources
 
-- [airplanes.live](https://airplanes.live/) API, non-commercial use.
+- [adsb.lol](https://www.adsb.lol/) API, open data under the
+  [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The sample recording in
+  `data/samples` is derived from it and stays under the ODbL.
+- [adsb.fi](https://adsb.fi/) open data API, non-commercial use (backup provider).
+- Map tiles: [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (when no
+  Cesium token is set), or [Cesium ion](https://cesium.com/) with a free community token.
+
+Both ADS-B feeds are built from volunteers' receivers. airplanes.live, the provider in the
+original plan, now requires an API key.
 
 ## License
 
