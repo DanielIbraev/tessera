@@ -1,0 +1,23 @@
+# Mosquitto (MQTT broker) and TimescaleDB (Postgres for time series).
+# Ports are bound to localhost only. When the Pi nodes come online, bind MQTT to
+# your Tailscale IP instead and turn on password auth in config/mosquitto.conf.
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  db:
+    image: timescale/timescaledb:latest-pg16
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+
+volumes:
+  dbdata:
