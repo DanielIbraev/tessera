@@ -117,7 +117,7 @@ class TrackTrust:
 
 
 class TrustEngine:
-    def __init__(self, rssi_model: RssiModel, *, receiver_enu=(0.0, 0.0, 0.0),
+    def __init__(self, rssi_model: RssiModel | None, *, receiver_enu=(0.0, 0.0, 0.0),
                  camera: CameraModel | None = None,
                  detection_model: DetectionModel | None = None,
                  config: TrustConfig | None = None, record_history: bool = False):
@@ -131,15 +131,19 @@ class TrustEngine:
         self.events: list[dict] = []  # alert raised / cleared
         p = self.cfg.prior_genuine
         self._prior_log_odds = float(np.log(p / (1 - p)))
-        self._spoof_level = float(rssi_model.expected(self.cfg.spoof_emitter_range_m))
+        # No fitted signal model yet (e.g. a public feed, or before a day of our own
+        # receiver's data): the signal-strength check simply stays off.
+        self._spoof_level = (float(rssi_model.expected(self.cfg.spoof_emitter_range_m))
+                             if rssi_model is not None else None)
 
     # ---- bookkeeping ----------------------------------------------------------------
     def _track(self, icao: str) -> TrackTrust:
         tr = self.tracks.get(icao)
         if tr is None:
             tr = TrackTrust(icao=icao, log_odds=self._prior_log_odds)
-            tr.rssi = RssiEvidence(self.rssi_model, self._spoof_level,
-                                   self.cfg.spoof_level_sd_db)
+            if self.rssi_model is not None:
+                tr.rssi = RssiEvidence(self.rssi_model, self._spoof_level,
+                                       self.cfg.spoof_level_sd_db)
             self.tracks[icao] = tr
         return tr
 
@@ -183,7 +187,8 @@ class TrustEngine:
             self._add(tr, "kinematics", llr, cfg.kin_llr_clip, obs.ts)
 
         # 2. signal strength, averaged over a window
-        if obs.rssi_dbfs is not None and obs.rssi_dbfs < cfg.rssi_saturation_dbfs:
+        if (tr.rssi is not None and obs.rssi_dbfs is not None
+                and obs.rssi_dbfs < cfg.rssi_saturation_dbfs):
             rng = float(np.linalg.norm(enu - self.receiver_enu))
             if tr.rssi_window_start is None:
                 tr.rssi_window_start = obs.ts

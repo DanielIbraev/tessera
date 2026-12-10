@@ -25,3 +25,16 @@ data/raw/
 .DS_Store
 .vscode/
 .idea/
+
+# Exact sensor locations stay private
+config/site.json
+
+# local editor/agent settings
+.claude/
+
+# the Pi's local camera config
+nodes/camera/camera.json
+
+# generated per site by server.trust.cli
+config/camera_calibration.json
+config/rssi_model.json

@@ -1,0 +1,14 @@
+{
+  "_note": "Template. Copy to config/site.json (gitignored) and put in your real sensor positions. Positions here are rough placeholders around the campus origin. heading/tilt are phone-compass guesses until the calibration tool replaces them. The geofence is a placeholder square: redraw it over the athletic fields.",
+  "origin": {"lat": 42.10, "lon": -72.56, "alt_m": 60},
+  "sensors": [
+    {"id": "adsb-1", "type": "adsb", "label": "ADS-B receiver (Pi 1)", "lat": 42.10, "lon": -72.56, "alt_m": 75},
+    {"id": "cam-1", "type": "camera", "label": "AI camera (Pi 2)", "lat": 42.10, "lon": -72.56, "alt_m": 75,
+     "heading_deg": 207.0, "tilt_deg": 32.5, "roll_deg": 0.0, "hfov_deg": 68.6, "width": 1280, "height": 960},
+    {"id": "rid-1", "type": "remoteid", "label": "Remote ID scanner (ESP32)", "lat": 42.10, "lon": -72.56, "alt_m": 75}
+  ],
+  "geofences": [
+    {"name": "Athletic fields (placeholder)",
+     "polygon": [[42.1015, -72.5635], [42.1015, -72.5595], [42.0990, -72.5595], [42.0990, -72.5635]]}
+  ]
+}
