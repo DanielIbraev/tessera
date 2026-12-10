@@ -1,0 +1,55 @@
+{
+  "command": "python -m server.trust.real_eval adsb_lol_2026-12-10.jsonl.gz",
+  "inputs": {
+    "recordings": 1,
+    "messages": 2202,
+    "with_signal_strength": 0,
+    "camera_frames": 0,
+    "signal_model_loaded": false,
+    "camera_calibrated": false
+  },
+  "checks_with_evidence": {
+    "kinematics": {
+      "tracks": 36,
+      "total_llr": -557.06
+    },
+    "altitude": {
+      "tracks": 11,
+      "total_llr": -203.93
+    }
+  },
+  "duration_hours": 0.169,
+  "aircraft": 44,
+  "tracks": 46,
+  "track_hours": 3.751,
+  "trust_alerts": {
+    "alerts": 26,
+    "pipeline_spoof_alerts": 26,
+    "tracks_alerted": 26,
+    "cleared": 0,
+    "per_100_track_hours": 693.14,
+    "ci95": [
+      452.78,
+      1015.61
+    ],
+    "by_check": {
+      "kinematics": 24,
+      "altitude": 2
+    }
+  },
+  "other_alerts": {},
+  "final_status": {
+    "suspect": 26,
+    "checking": 11,
+    "trusted": 9
+  },
+  "time_to_trusted_s": {
+    "median": 13.6,
+    "tracks": 38
+  },
+  "tracker": {
+    "fragments_per_aircraft": 1.659,
+    "id_switches": 0,
+    "filter_resets": 4
+  }
+}
