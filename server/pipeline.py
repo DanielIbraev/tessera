@@ -23,7 +23,57 @@ from server.trust.engine import AdsbObservation, TrustConfig, TrustEngine
 from server.trust.evidence import RssiModel
 
 
+class SensorStats:
+    """Message count, last-heard time and a 5-minute rate history for one sensor, so the
+    console can show whether each node is alive."""
+    BUCKET_S = 5
+    KEEP = 60  # buckets: 5 minutes
+
+    def __init__(self, sensor_type: str):
+        self.type = sensor_type
+        self.count = 0
+        self.last_ts: float | None = None
+        self.buckets: deque = deque()  # [bucket index, count], oldest first
+
+    def add(self, ts: float) -> None:
+        self.count += 1
+        self.last_ts = ts if self.last_ts is None else max(self.last_ts, ts)
+        b = int(ts // self.BUCKET_S)
+        if self.buckets and self.buckets[-1][0] == b:
+            self.buckets[-1][1] += 1
+        elif not self.buckets or b > self.buckets[-1][0]:
+            self.buckets.append([b, 1])
+        else:  # a late message: add it to its own bucket if we still keep it
+            for item in self.buckets:
+                if item[0] == b:
+                    item[1] += 1
+                    break
+        while self.buckets and self.buckets[0][0] <= self.buckets[-1][0] - self.KEEP:
+            self.buckets.popleft()
+
+    def rate_history(self, now: float) -> list:
+        """Messages per second in each finished 5 s bucket, oldest first. The bucket
+        still filling up is left out, so the line doesn't dip at the end."""
+        end = int(now // self.BUCKET_S)
+        counts = {b: c for b, c in self.buckets}
+        return [round(counts.get(b, 0) / self.BUCKET_S, 2) for b in range(end - self.KEEP, end)]
+
+    def rate(self, now: float) -> float:
+        """Messages per second over the last 30 s."""
+        hist = self.rate_history(now)[-6:]
+        return round(sum(hist) / len(hist), 2)
+
+    def status(self, now: float) -> str:
+        if self.last_ts is None:
+            return "not_seen"
+        age = now - self.last_ts
+        return "live" if age < 10 else "stale" if age < 60 else "offline"
+
+
 class Pipeline:
+    HISTORY_STEP_S = 2.0
+    HISTORY_KEEP = 150  # samples: 5 minutes
+
     def __init__(self, site: Site, *, rssi_model: RssiModel | None = None,
                  camera: CameraModel | None = None, camera_calibrated: bool = False,
                  mode: str = "live", tracker_cfg: TrackerConfig | None = None,
@@ -38,6 +88,7 @@ class Pipeline:
         # aircraft and raises false alarms (see docs/results).
         self.camera = camera
         self.camera_calibrated = camera_calibrated
+        self.calibration_info: dict | None = None  # how well the camera calibration fit
         self.trust = TrustEngine(rssi_model, receiver_enu=receiver,
                                  camera=camera if camera_calibrated else None, config=trust_cfg)
         self.batch_s = batch_s
@@ -54,6 +105,11 @@ class Pipeline:
         self._unknown_alert_ts = -1e9
         self.counts = {"adsb": 0, "camera": 0, "remoteid": 0, "other": 0}
         self.callsigns: dict = {}  # id_hint -> callsign, for readable alerts
+        # every sensor the site expects, plus any that turn up (like a public feed)
+        self.sensors: dict[str, SensorStats] = {
+            sd["id"]: SensorStats(sd.get("type", "other")) for sd in site.sensors if sd.get("id")}
+        self.history: dict[str, deque] = {}  # track id -> (ts, p_genuine, alt_m) samples
+        self._history_ts = -1e9
 
     # ---- input ----------------------------------------------------------------------
     def ingest(self, det: dict) -> None:
@@ -61,6 +117,8 @@ class Pipeline:
         self.now = max(self.now, ts)
         st = det.get("sensor_type", "other")
         self.counts[st if st in self.counts else "other"] += 1
+        sid = det.get("sensor_id") or st
+        self.sensors.setdefault(sid, SensorStats(st)).add(ts)
         if det.get("kind") == "position":
             if self._batch_start is None or ts - self._batch_start >= self.batch_s:
                 self._flush()
@@ -128,10 +186,12 @@ class Pipeline:
 
     # ---- housekeeping ---------------------------------------------------------------
     def tick(self, now: float | None = None) -> None:
-        now = self.now if now is None else now
+        # a replay clock can run ahead of the last message (quiet sky); time still passes
+        now = self.now = self.now if now is None else max(self.now, now)
         self._flush()
         for tr in self.tracker.prune(now):
             self._inside = {k for k in self._inside if k[0] != tr.id}
+            self.history.pop(tr.id, None)
         self.trust.prune(now, max_age_s=120)
         events = self.trust.events[self._trust_events_seen:]
         self._trust_events_seen = len(self.trust.events)
@@ -154,6 +214,26 @@ class Pipeline:
                     self._alert(now, tr.id, "geofence", f"{self._name(tr.id, tr.id_hint)} entered {g.name}")
                 elif key in self._inside and g.distance_en(tr.x[0], tr.x[1]) > 100:
                     self._inside.discard(key)  # 100 m margin so edge jitter can't re-alert
+        if now - self._history_ts >= self.HISTORY_STEP_S:
+            self._history_ts = now
+            self._sample_history(now)
+
+    def _sample_history(self, now: float) -> None:
+        """Every 2 s of data time, note each track's trust and altitude so the console
+        can draw how they changed (the snapshot itself only has the current values)."""
+        for tr in self.tracker.confirmed():
+            tt = self.trust.tracks.get(tr.id_hint) if tr.id_hint else None
+            alt = float(self.frame.to_geodetic(tr.x[:3])[2])
+            h = self.history.setdefault(tr.id, deque(maxlen=self.HISTORY_KEEP))
+            h.append((now, round(tt.p_genuine, 4) if tt else None, round(alt, 1)))
+
+    def track_history(self, track_id: str) -> dict | None:
+        if track_id not in self.history:
+            return None
+        rows = list(self.history[track_id])
+        return {"id": track_id,
+                "trust": [[int(t * 1000), p] for t, p, _ in rows if p is not None],
+                "altitude": [[int(t * 1000), a] for t, _, a in rows]}
 
     def _name(self, tid, icao) -> str:
         tr = self.tracker.tracks.get(tid) if tid else None
@@ -184,6 +264,7 @@ class Pipeline:
                 tr.x[:3], tr.speed_mps, self.site.geofences, has_id=bool(tr.id_hint),
                 p_genuine=trust["p_genuine"] if trust else None, trail=list(tr.trail),
                 on_ground=bool(tr.meta.get("on_ground")))
+            east, north = float(tr.x[0]), float(tr.x[1])
             tracks.append({
                 "id": tr.id, "icao": tr.id_hint, "callsign": tr.meta.get("callsign"),
                 "registration": tr.meta.get("registration"), "type": tr.meta.get("aircraft_type"),
@@ -195,14 +276,22 @@ class Pipeline:
                 "age_s": round(self.now - tr.last_update, 1),
                 "coasting": self.now - tr.last_update > 10, "sources": sorted(tr.sources),
                 "trust": trust, "threat": {"score": score, "reasons": reasons},
+                "range_m": round(float(np.hypot(east, north)), 0),
+                "bearing_deg": round(float(np.degrees(np.arctan2(east, north)) % 360), 1),
+                "zones": [g.name for g in self.site.geofences if g.contains_en(east, north)],
                 "trail": [[round(float(a), 6), round(float(b), 6), round(float(c), 1)]
                           for a, b, c in zip(tlat, tlon, talt)],
             })
         tracks.sort(key=lambda t: -t["threat"]["score"])
         fresh_bearings = self.bearings if self.now - self._bearings_ts < 3 else []
+        sensors = [{"id": sid, "type": st.type, "status": st.status(self.now), "count": st.count,
+                    "age_s": None if st.last_ts is None else round(self.now - st.last_ts, 1),
+                    "rate": st.rate(self.now), "rate_history": st.rate_history(self.now)}
+                   for sid, st in self.sensors.items()]
         return {
             "type": "snapshot", "ts": int(self.now * 1000), "mode": self.mode,
-            "tracks": tracks, "bearings": fresh_bearings, "alerts": list(self.alerts)[:20],
+            "tracks": tracks, "bearings": fresh_bearings, "alerts": list(self.alerts),
+            "sensors": sensors,
             "stats": {"tracks": len(tracks), "messages": dict(self.counts),
                       "alerts_active": sum(1 for t in tracks if t["trust"] and t["trust"]["alert"]),
                       "camera_calibrated": self.camera_calibrated,

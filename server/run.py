@@ -19,7 +19,9 @@ from contextlib import asynccontextmanager
 from server.api.app import AppState, broadcast, create_app
 from server.common.site import ROOT, load_site
 from server.pipeline import Pipeline
-from server.sources import camera_from_site, load_rssi_model, sim_detections, sim_truth
+from server.playback import PlayClock
+from server.sources import (CALIBRATION_PATH, camera_from_site, load_rssi_model, sim_detections,
+                            sim_truth)
 
 
 def build_sim(args, site):
@@ -44,42 +46,39 @@ def build_sim(args, site):
         key[icao] = {"kind": kind, "callsign": callsign_of.get(icao)}
     print("answer key (spoofed aircraft):", ", ".join(f"{v['callsign']}={v['kind']}" for v in key.values()))
     pipeline = Pipeline(site, rssi_model=rssi, camera=calib.camera, camera_calibrated=True, mode="sim")
+    pipeline.calibration_info = calib.summary()
     return pipeline, detections, key
 
 
-async def play(detections, pipeline, speed: float, start_at_s: float, loop: bool):
-    """Feed recorded/simulated detections in real time (times speed)."""
+async def play(detections, pipeline, clock):
+    """Feed recorded/simulated detections as the play clock reaches them. Loops forever
+    when the clock's `loop` is set, shifting timestamps so time keeps moving forward."""
     if not detections:
         print("nothing to play")
         return
     offset_ms = 0
     span_ms = detections[-1]["ts"] - detections[0]["ts"] + 1000
     while True:
-        t0_data = detections[0]["ts"] / 1000.0 + start_at_s
-        t0_wall = time.monotonic()
         for d in detections:
-            if offset_ms:
-                d = {**d, "ts": d["ts"] + offset_ms}
-            due = (d["ts"] - offset_ms) / 1000.0 - t0_data
-            if due > 0:
-                delay = due / speed - (time.monotonic() - t0_wall)
-                if delay > 0:
-                    await asyncio.sleep(delay)
-            pipeline.ingest(d)
-        if not loop:
+            ts = (d["ts"] + offset_ms) / 1000.0
+            while clock.now() < ts:
+                gap = (ts - clock.now()) / clock.speed
+                await asyncio.sleep(0.1 if clock.paused else min(max(gap, 0.0), 0.1))
+            pipeline.ingest({**d, "ts": d["ts"] + offset_ms} if offset_ms else d)
+        if not clock.loop:
             print("replay finished")
             return
         offset_ms += span_ms
-        start_at_s = 0.0
         print("replay looping")
 
 
-async def ticker(state, pipeline, mqtt_client=None):
+async def ticker(state, pipeline, mqtt_client=None, clock=None):
     from server.common import bus
     while True:
         await asyncio.sleep(0.5)
-        pipeline.tick()
+        pipeline.tick(clock.now() if clock is not None else None)
         snap = pipeline.snapshot()
+        snap["playback"] = clock.state() if clock is not None else None
         await broadcast(state, json.dumps(snap, separators=(",", ":")))
         if mqtt_client is not None:
             bus.publish(mqtt_client, bus.TRACKS, {**snap, "tracks": [
@@ -93,7 +92,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Start the Tessera pipeline and web map")
     ap.add_argument("--source", choices=["sim", "replay", "live"], default="sim")
     ap.add_argument("--file", help="recording for --source replay (.jsonl or .jsonl.gz)")
-    ap.add_argument("--speed", type=float, default=1.0, help="replay speed multiplier")
+    ap.add_argument("--speed", type=float, default=1.0, help="replay speed multiplier (1 to 30)")
     ap.add_argument("--start-at", type=float, default=None,
                     help="skip this many seconds into the data (sim default 300)")
     ap.add_argument("--seed", type=int, default=0, help="which simulated day")
@@ -120,6 +119,8 @@ def main(argv=None):
         print(f"camera calibrated: {calibrated}; signal model: {'yes' if rssi else 'not fitted yet'}")
         pipeline = Pipeline(site, rssi_model=rssi, camera=camera, camera_calibrated=calibrated,
                             mode=args.source)
+        if calibrated:
+            pipeline.calibration_info = json.loads(CALIBRATION_PATH.read_text())
         if args.source == "replay":
             if not args.file:
                 ap.error("--source replay needs --file")
@@ -127,17 +128,25 @@ def main(argv=None):
             detections = load_sorted(args.file)
             print(f"loaded {len(detections)} detections from {args.file}")
     args.start_at = args.start_at or 0.0
+    clock = None
+    if args.source != "live" and detections:
+        clock = PlayClock(detections[0]["ts"] / 1000.0 + args.start_at, speed=args.speed,
+                          loop=not args.no_loop)
 
     site_public = site.public_dict()
     if pipeline.camera is not None:  # show where the camera really points
         h, t, r = pipeline.camera.angles
         for s in site_public["sensors"]:
             if s.get("type") == "camera":
+                info = pipeline.calibration_info or {}
                 s.update(heading_deg=round(h, 2), tilt_deg=round(t, 2),
                          hfov_deg=round(pipeline.camera.hfov_deg, 2),
-                         calibrated=pipeline.camera_calibrated)
+                         calibrated=pipeline.camera_calibrated,
+                         calibration={k: info[k] for k in ("median_error_deg", "n_inliers", "rms_px")
+                                      if k in info} or None)
     state = AppState(site_public=site_public, mode=args.source,
-                     cesium_token=os.getenv("CESIUM_ION_TOKEN", ""), answer_key=answer_key)
+                     cesium_token=os.getenv("CESIUM_ION_TOKEN", ""), answer_key=answer_key,
+                     clock=clock, track_history=pipeline.track_history)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -155,9 +164,8 @@ def main(argv=None):
                     pipeline.ingest(await queue.get())
             tasks.append(asyncio.create_task(consume()))
         else:
-            tasks.append(asyncio.create_task(
-                play(detections, pipeline, args.speed, args.start_at, loop=not args.no_loop)))
-        tasks.append(asyncio.create_task(ticker(state, pipeline, mqtt_client)))
+            tasks.append(asyncio.create_task(play(detections, pipeline, clock)))
+        tasks.append(asyncio.create_task(ticker(state, pipeline, mqtt_client, clock)))
         yield
         for t in tasks:
             t.cancel()

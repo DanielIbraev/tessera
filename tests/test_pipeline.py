@@ -54,3 +54,34 @@ def test_empty_camera_frame_is_accepted():
     p.tick()
     assert p.snapshot()["stats"]["messages"]["camera"] == 1
     assert np.isfinite(p.now)
+
+
+def test_sensor_health_and_track_history():
+    p = Pipeline(site())
+    for t in range(40):  # one message a second from a public feed
+        p.ingest(det(t, 42.0990 + 0.00036 * t, -72.5580, 200.0, "abc123"))
+        p.tick()
+    snap = p.snapshot()
+    sensors = {s["id"]: s for s in snap["sensors"]}
+    assert sensors["adsb-1"]["status"] == "not_seen"  # the site's own receiver is silent
+    feed = sensors["net-test"]
+    assert feed["status"] == "live" and feed["count"] == 40
+    assert 0.8 <= feed["rate"] <= 1.2 and len(feed["rate_history"]) == 60
+    p.tick(p.now + 30)  # half a minute of silence
+    assert {s["id"]: s for s in p.snapshot()["sensors"]}["net-test"]["status"] == "stale"
+
+    tid = snap["tracks"][0]["id"]
+    h = p.track_history(tid)
+    assert 10 <= len(h["altitude"]) <= 25 and h["trust"]  # one sample every 2 s
+    assert p.track_history("nope") is None
+
+
+def test_range_bearing_and_zones():
+    p = Pipeline(site())
+    for t in range(8):  # parked over the field, north-east of the origin
+        p.ingest(det(t, 42.1020, -72.5580, 200.0, "abc123", gs_mps=0.0))
+    p.tick()
+    tr = p.snapshot()["tracks"][0]
+    assert tr["zones"] == ["Field"]
+    assert 150 < tr["range_m"] < 350 and 20 < tr["bearing_deg"] < 60
+    assert all("points" in r for r in tr["threat"]["reasons"])

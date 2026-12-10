@@ -25,13 +25,15 @@ def test_threat_score_reasons():
     low_slow_inside, why = threat_score(np.array([150, 200, 80]), 10.0, site.geofences,
                                         has_id=False, p_genuine=None)
     assert low_slow_inside >= 80
-    assert any("inside Field" in r for r in why) and "no ID broadcast" in why
+    texts = [r["text"] for r in why]
+    assert "inside Field" in texts and "no ID broadcast" in texts
+    assert sum(r["points"] for r in why) == low_slow_inside  # the reasons add up to the score
     airliner, why2 = threat_score(np.array([20000, 0, 10000]), 230.0, site.geofences,
                                   has_id=True, p_genuine=0.99)
     assert airliner == 0 and why2 == []
     spoof, why3 = threat_score(np.array([20000, 0, 10000]), 230.0, site.geofences,
                                has_id=True, p_genuine=0.02)
-    assert spoof > 25 and "trust 2%" in why3
+    assert spoof > 25 and [r["text"] for r in why3] == ["trust 2%"]
 
 
 def test_loiter_detected():
@@ -39,7 +41,7 @@ def test_loiter_detected():
     trail = [(t, np.array([5000 + 50 * np.cos(t / 10), 50 * np.sin(t / 10), 300.0])) for t in range(0, 60, 2)]
     score, why = threat_score(trail[-1][1], 15.0, site.geofences, has_id=True, p_genuine=None,
                               trail=trail)
-    assert any(r.startswith("loitering") for r in why)
+    assert any(r["text"].startswith("loitering") for r in why)
 
 
 def test_example_site_loads():

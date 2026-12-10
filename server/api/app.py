@@ -4,6 +4,8 @@
   GET /api/config       Cesium token, mode and the site (sensors, geofences)
   GET /api/snapshot     the latest picture as JSON (handy for debugging)
   GET /api/answer-key   simulation only: which aircraft were really spoofs
+  GET /api/tracks/{id}/history   last 5 minutes of one track's trust and altitude
+  POST /api/playback    sim/replay only: {"paused": true} or {"speed": 5}
   WS  /ws               a "site" message on connect, then a snapshot twice a second
 """
 
@@ -14,7 +16,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -28,6 +30,8 @@ class AppState:
     cesium_token: str = ""
     latest: str = "{}"
     answer_key: dict | None = None
+    clock: object | None = None  # server.playback.PlayClock in sim/replay, None live
+    track_history: object | None = None  # callable: track id -> dict or None
     clients: set = field(default_factory=set)
 
 
@@ -51,6 +55,23 @@ def create_app(state: AppState, lifespan=None) -> FastAPI:
     @app.get("/api/answer-key")
     def answer_key():
         return state.answer_key or {}
+
+    @app.get("/api/tracks/{track_id}/history")
+    def track_history(track_id: str):
+        h = state.track_history(track_id) if state.track_history else None
+        if h is None:
+            raise HTTPException(404, "no such track")
+        return h
+
+    @app.post("/api/playback")
+    def playback(body: dict):
+        if state.clock is None:
+            raise HTTPException(409, "live data can't be paused or sped up")
+        try:
+            state.clock.set(speed=body.get("speed"), paused=body.get("paused"))
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        return state.clock.state()
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):

@@ -30,34 +30,34 @@ class ThreatConfig:
 
 def threat_score(enu, speed_mps, geofences, *, has_id: bool, p_genuine: float | None,
                  trail=None, on_ground: bool = False, cfg: ThreatConfig | None = None):
-    """Returns (score 0-100, list of reasons)."""
+    """Returns (score 0-100, reasons). Each reason is {"text": ..., "points": ...} so the
+    map can show exactly where the score came from."""
     cfg = cfg or ThreatConfig()
     score, reasons = 0.0, []
+
+    def add(points: float, text: str) -> None:
+        nonlocal score
+        score += points
+        reasons.append({"text": text, "points": round(points, 1)})
+
     east, north, up = float(enu[0]), float(enu[1]), float(enu[2])
     for g in geofences:
         d = g.distance_en(east, north)
         if d == 0.0:
-            score += cfg.inside_fence
-            reasons.append(f"inside {g.name}")
+            add(cfg.inside_fence, f"inside {g.name}")
         elif d < cfg.near_fence_m:
-            score += cfg.near_fence * (1 - d / cfg.near_fence_m)
-            reasons.append(f"{d:.0f} m from {g.name}")
+            add(cfg.near_fence * (1 - d / cfg.near_fence_m), f"{d:.0f} m from {g.name}")
     if not on_ground and up < cfg.low_alt_m and np.hypot(east, north) < cfg.low_range_m:
-        score += cfg.low
-        reasons.append(f"low: {max(up, 0):.0f} m above campus")
+        add(cfg.low, f"low: {max(up, 0):.0f} m above campus")
     if not on_ground and speed_mps < cfg.slow_mps:
-        score += cfg.slow
-        reasons.append(f"slow: {speed_mps:.0f} m/s")
+        add(cfg.slow, f"slow: {speed_mps:.0f} m/s")
     if trail is not None and len(trail) >= 2:
         span = trail[-1][0] - trail[0][0]
         pts = np.array([p for _, p in trail])[:, :2]
         if span >= cfg.loiter_s and np.max(np.linalg.norm(pts - pts.mean(0), axis=1)) < cfg.loiter_radius_m:
-            score += cfg.loiter
-            reasons.append(f"loitering for {span:.0f} s")
+            add(cfg.loiter, f"loitering for {span:.0f} s")
     if not has_id:
-        score += cfg.no_id
-        reasons.append("no ID broadcast")
+        add(cfg.no_id, "no ID broadcast")
     if p_genuine is not None and p_genuine < 0.9:
-        score += cfg.low_trust * (1 - p_genuine)
-        reasons.append(f"trust {p_genuine:.0%}" if p_genuine >= 0.01 else "trust <1%")
+        add(cfg.low_trust * (1 - p_genuine), f"trust {p_genuine:.0%}" if p_genuine >= 0.01 else "trust <1%")
     return round(min(score, 100.0), 1), reasons
