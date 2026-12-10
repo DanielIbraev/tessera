@@ -155,13 +155,13 @@
       "false_alerts": 40,
       "genuine_tracks_alerted": 40,
       "false_alerts_per_track_hour": 1.577,
-      "auc_all": 0.7808,
+      "auc_all": 0.7813,
       "by_type": {
         "ghost": {
           "n": 20,
           "detected": 19,
           "detection_rate": 0.95,
-          "median_time_to_flag_s": 14.9,
+          "median_time_to_flag_s": 17.1,
           "auc": 0.9117,
           "crossed_camera_view": 10,
           "detected_when_in_view": 10
@@ -171,7 +171,7 @@
           "detected": 13,
           "detection_rate": 0.65,
           "median_time_to_flag_s": 21.8,
-          "auc": 0.8565,
+          "auc": 0.8567,
           "crossed_camera_view": 2,
           "detected_when_in_view": 2
         },
@@ -180,7 +180,7 @@
           "detected": 11,
           "detection_rate": 0.367,
           "median_time_to_flag_s": 87.5,
-          "auc": 0.643,
+          "auc": 0.6441,
           "crossed_camera_view": 15,
           "detected_when_in_view": 11
         }

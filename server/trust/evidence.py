@@ -132,19 +132,26 @@ def position_sigma_m(nac_p) -> float:
 
 
 def kinematic_llr(prev_enu, prev_vel_en, cur_enu, cur_vel_en, dt, *, sigma_pos_m,
-                  sigma_vel_mps=2.0, max_climb_mps=60.0) -> float:
+                  sigma_vel_mps=2.0, sigma_time_s=0.0, max_climb_mps=60.0) -> float:
     """Does the reported velocity explain how the reported position moved?
 
     Real aircraft are smooth. Glitchy or careless spoofers teleport. Consistency is weak
     evidence of being genuine (a good spoofer is consistent too), so this check can
     only lower trust: it returns 0 for normal motion and a negative number for
     motion beyond about 4 standard deviations.
+
+    The expected scatter has three parts: each position's own error (sigma_pos_m,
+    twice: two positions), velocity error growing with the gap (sigma_vel_mps * dt),
+    and timestamp error. If the two message times are off by sigma_time_s between
+    them, an aircraft at this speed seems speed * sigma_time_s meters out of place.
     """
     if dt <= 0.2 or dt > 30 or prev_vel_en is None or cur_vel_en is None:
         return 0.0
-    predicted = prev_enu[:2] + 0.5 * (prev_vel_en + cur_vel_en) * dt
+    mean_vel = 0.5 * (prev_vel_en + cur_vel_en)
+    predicted = prev_enu[:2] + mean_vel * dt
     res = cur_enu[:2] - predicted
-    var = 2 * sigma_pos_m**2 + (sigma_vel_mps * dt) ** 2
+    speed = float(np.linalg.norm(mean_vel))
+    var = 2 * sigma_pos_m**2 + (sigma_vel_mps * dt) ** 2 + (speed * sigma_time_s) ** 2
     log_g = -0.5 * float(res @ res) / var - np.log(2 * np.pi * var)
     radius = max(1000.0, 6 * np.sqrt(var))  # spoof alternative: anywhere nearby
     log_s = -np.log(np.pi * radius**2)
@@ -158,7 +165,7 @@ def kinematic_llr(prev_enu, prev_vel_en, cur_enu, cur_vel_en, dt, *, sigma_pos_m
 # ---- 3. Barometric vs GPS altitude ------------------------------------------------
 
 def altitude_consensus_llr(alt_baro_m, alt_geom_m, peers_baro, peers_offset, *,
-                           sigma_own_m=20.0, min_peers=4, spread_m=1000.0):
+                           sigma_own_m=20.0, min_peers=4, spread_m=1000.0, margin_m=500.0):
     """Is this aircraft's GPS-minus-barometric altitude in line with its neighbors'?
 
     A careful spoofer can copy the local offset, so the engine only lets this check
@@ -167,8 +174,8 @@ def altitude_consensus_llr(alt_baro_m, alt_geom_m, peers_baro, peers_offset, *,
     The gap between GPS altitude and pressure altitude depends on today's weather, so
     every honest aircraft in the area shares it (growing roughly linearly with
     altitude when it's warmer or colder than standard). Fit that line on the other
-    trusted aircraft and see if this one fits. Returns (llr, residual_m) or (0, None)
-    when there aren't enough peers.
+    trusted aircraft and see if this one fits. Returns (llr, residual_m), or (0, None)
+    when there aren't enough peers or this aircraft is outside their altitude range.
     """
     peers_baro = np.asarray(peers_baro, float)
     peers_offset = np.asarray(peers_offset, float)
@@ -178,13 +185,20 @@ def altitude_consensus_llr(alt_baro_m, alt_geom_m, peers_baro, peers_offset, *,
     for _ in range(2):  # fit, drop outliers, refit
         if keep.sum() < min_peers:
             return 0.0, None
-        if np.ptp(peers_baro[keep]) > 1000:
-            coef = np.polyfit(peers_baro[keep], peers_offset[keep], 1)
+        used = keep
+        if np.ptp(peers_baro[used]) > 1000:
+            coef = np.polyfit(peers_baro[used], peers_offset[used], 1)
         else:  # too little altitude spread to fit a slope reliably
-            coef = np.array([0.0, np.median(peers_offset[keep])])
+            coef = np.array([0.0, np.median(peers_offset[used])])
         resid = peers_offset - np.polyval(coef, peers_baro)
-        scale = max(10.0, robust_std(resid[keep]))
+        scale = max(10.0, robust_std(resid[used]))
         keep = np.abs(resid) < 3.5 * scale
+    # Don't extrapolate. The fit only knows the gap where the neighbors are: a line
+    # through low traffic says little about an airliner far above it. On the Dec 10
+    # public-feed recording every altitude penalty came from exactly that. Outside the
+    # neighbors' altitude range, plus a small margin, the check has nothing to say.
+    if not peers_baro[used].min() - margin_m <= alt_baro_m <= peers_baro[used].max() + margin_m:
+        return 0.0, None
     own = (alt_geom_m - alt_baro_m) - float(np.polyval(coef, alt_baro_m))
     var = scale**2 + sigma_own_m**2
     log_g = gauss_logpdf(own, 0.0, var)

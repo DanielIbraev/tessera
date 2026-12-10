@@ -10,12 +10,8 @@
   },
   "checks_with_evidence": {
     "kinematics": {
-      "tracks": 36,
-      "total_llr": -557.06
-    },
-    "altitude": {
-      "tracks": 11,
-      "total_llr": -203.93
+      "tracks": 24,
+      "total_llr": -58.52
     }
   },
   "duration_hours": 0.169,
@@ -23,29 +19,25 @@
   "tracks": 46,
   "track_hours": 3.751,
   "trust_alerts": {
-    "alerts": 26,
-    "pipeline_spoof_alerts": 26,
-    "tracks_alerted": 26,
+    "alerts": 0,
+    "pipeline_spoof_alerts": 0,
+    "tracks_alerted": 0,
     "cleared": 0,
-    "per_100_track_hours": 693.14,
+    "per_100_track_hours": 0.0,
     "ci95": [
-      452.78,
-      1015.61
+      0.0,
+      98.34
     ],
-    "by_check": {
-      "kinematics": 24,
-      "altitude": 2
-    }
+    "by_check": {}
   },
   "other_alerts": {},
   "final_status": {
-    "suspect": 26,
-    "checking": 11,
-    "trusted": 9
+    "trusted": 25,
+    "checking": 21
   },
   "time_to_trusted_s": {
     "median": 13.6,
-    "tracks": 38
+    "tracks": 39
   },
   "tracker": {
     "fragments_per_aircraft": 1.659,

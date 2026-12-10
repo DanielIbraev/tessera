@@ -50,6 +50,12 @@ class AdsbObservation:
     # "adsb" or "remoteid". Both are unauthenticated broadcasts, so both get the same
     # checks; drones only differ in how far away the camera can see them.
     source: str = "adsb"
+    sensor_id: str = ""
+
+    @property
+    def public_feed(self) -> bool:
+        """Relayed from other people's receivers over the internet ("net-<provider>")."""
+        return self.sensor_id.startswith("net-")
 
     @property
     def velocity_en(self) -> np.ndarray | None:
@@ -68,7 +74,7 @@ class AdsbObservation:
                    alt_geom_m=msg.get("alt_geom_m"), gs_mps=msg.get("gs_mps"),
                    track_deg=msg.get("track_deg"), rssi_dbfs=msg.get("rssi_dbfs"),
                    nic=msg.get("nic"), nac_p=msg.get("nac_p"), sil=msg.get("sil"),
-                   source=msg.get("sensor_type", "adsb"))
+                   source=msg.get("sensor_type", "adsb"), sensor_id=msg.get("sensor_id", ""))
 
 
 @dataclass
@@ -86,6 +92,15 @@ class TrustConfig:
     spoof_level_sd_db: float = 20.0
     # kinematics
     kin_llr_clip: tuple = (-2.5, 0.0)
+    # Timestamp error between two messages, in seconds. A public feed pools many
+    # volunteer receivers' clocks. On the Dec 10, 2026 adsb.lol recording, comparing
+    # distance flown with ground speed gave a typical error of 0.13 s with a long tail:
+    # 1 pair in 10 was off by more than 0.47 s. A normal curve with that tail has
+    # sigma = 0.47 / 1.645 = 0.29 s. Our own receiver stamps each message to the
+    # millisecond, so only the aircraft's own position latency is left: 0.1 s is an
+    # assumption until it is measured on the receiver's first day.
+    kin_time_sigma_feed_s: float = 0.3
+    kin_time_sigma_own_s: float = 0.1
     # altitude
     alt_interval_s: float = 10.0
     alt_llr_clip: tuple = (-3.0, 0.0)  # penalize only: a spoofer can copy it
@@ -193,11 +208,14 @@ class TrustEngine:
             (obs.nic is not None and obs.nic < cfg.degraded_nic_below)
             or (obs.nac_p is not None and obs.nac_p < cfg.degraded_nacp_below))
 
-        # 1. kinematics
-        if tr.last is not None:
+        # 1. kinematics. Both messages must state their accuracy: NACp 0 or missing
+        # (MLAT, radar relays, old transponders) means "unknown", and an unknown error
+        # can't make movement look wrong, so that pair gives no evidence.
+        if tr.last is not None and tr.last.nac_p and obs.nac_p:
+            sigma_t = cfg.kin_time_sigma_feed_s if obs.public_feed else cfg.kin_time_sigma_own_s
             llr = kinematic_llr(np.asarray(tr.last.enu, float), tr.last.velocity_en, enu,
                                 obs.velocity_en, obs.ts - tr.last.ts,
-                                sigma_pos_m=position_sigma_m(obs.nac_p))
+                                sigma_pos_m=position_sigma_m(obs.nac_p), sigma_time_s=sigma_t)
             self._add(tr, "kinematics", llr, cfg.kin_llr_clip, obs.ts)
 
         # 2. signal strength, averaged over a window

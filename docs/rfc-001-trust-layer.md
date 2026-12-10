@@ -1,6 +1,6 @@
 # RFC 001: The trust layer
 
-Status: implemented and tested in simulation (Dec 10, 2026); real-data evaluation pending hardware · Cost: $0 extra hardware
+Status: implemented and tested in simulation (Dec 10, 2026); first false-alert check on real public-feed traffic done ([results](results/real-traffic.md)); evaluation on our own receiver pending hardware · Cost: $0 extra hardware
 
 ## The problem
 
@@ -110,4 +110,26 @@ What changed from the plan above while building it, and why:
 - **Clipped log-odds (CUSUM-style).** Trust is capped at P = 0.993, so a long honest
   history can't hide a spoof that starts mid-flight.
 
-Simulation results are in [docs/results](results/README.md).
+## Changes after the first real traffic (Dec 10, 2026)
+
+Ten minutes of real public-feed traffic raised 26 false alerts in 3.75 track-hours, where
+the simulation predicted about 4 per 100 track-hours. Three fixes brought it to 0 (95%
+interval 0 to 98 per 100 track-hours) with the simulated spoof results unchanged:
+
+- **Kinematics allows for clock error.** Expected scatter now includes speed times the
+  timing error between two messages: 0.3 s for public feeds (measured on the recording:
+  1 pair in 10 was off by more than 0.47 s) and 0.1 s for our own receiver (assumed until
+  measured). The simulator had perfect timestamps, so this never showed up there.
+- **Unknown accuracy gives no movement evidence.** A pair where either message has NACp 0
+  or none (MLAT, radar relays, old transponders) is skipped instead of being held to 12 m.
+- **The altitude check doesn't extrapolate.** Outside the neighbors' altitude range plus
+  500 m it gives no evidence. Every real altitude penalty had come from extending a line
+  fitted on low traffic up to an airliner.
+
+Not changed: penalties are still permanent when only penalize-only checks run, as on a
+public feed. Letting evidence fade was tested and lost one simulated power-matched ghost
+without a measurable gain on the 10-minute recording. That needs hours of real data to
+judge.
+
+Simulation results are in [docs/results](results/README.md); real traffic in
+[real-traffic.md](results/real-traffic.md).

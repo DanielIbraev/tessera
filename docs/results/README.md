@@ -6,6 +6,10 @@ are in [results.json](results.json).
 Everything on this page is simulated. For the false-alert rate on real aircraft from a
 public feed, see [real-traffic.md](real-traffic.md).
 
+Regenerated on Dec 10, 2026 after the fixes to the movement and altitude checks that the
+real-traffic run led to. Every number on this page stayed the same; only small details of
+the phone-compass setup moved (see the before and after table in real-traffic.md).
+
 ## Setup
 
 - 5 simulated half-hour days over campus. Each has 30 aircraft anywhere within 70 km,

@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from server.common.geo import LocalFrame
 from server.trust.engine import AdsbObservation, TrustConfig, TrustEngine
 from server.trust.evaluate import auc, fit_rssi_on_clean_day, run_engine, score_tracks, summarize
 from server.trust.evidence import (
@@ -54,6 +55,74 @@ def test_kinematics_penalizes_teleport_only():
     ok = kinematic_llr(np.array([0, 0, 1000.0]), v, np.array([100, 3, 1000.0]), v, 1.0, sigma_pos_m=12)
     jump = kinematic_llr(np.array([0, 0, 1000.0]), v, np.array([2100, 0, 1000.0]), v, 1.0, sigma_pos_m=12)
     assert ok == 0.0 and jump < -5
+
+
+def test_kinematics_timing_term_adds_speed_times_sigma_t_squared():
+    # 250 m/s east for 2 s, but the new position is 600 m off the prediction
+    v = np.array([250.0, 0.0])
+    a, b = np.array([0, 0, 9000.0]), np.array([1100, 0, 9000.0])
+    with_t = kinematic_llr(a, v, b, v, 2.0, sigma_pos_m=4.0, sigma_time_s=0.3)
+    # same variance written as extra position error: 2 * s^2 + (250 * 0.3)^2
+    as_pos = kinematic_llr(a, v, b, v, 2.0, sigma_pos_m=float(np.sqrt(16 + (250 * 0.3) ** 2 / 2)))
+    assert with_t < 0 and with_t == pytest.approx(as_pos)
+
+
+def test_kinematics_timing_allowance_forgives_small_offsets_not_teleports():
+    v = np.array([250.0, 0.0])
+    a = np.array([0, 0, 9000.0])
+    off = np.array([500 + 200, 0, 9000.0])  # 200 m: under a second of clock error at 250 m/s
+    assert kinematic_llr(a, v, off, v, 2.0, sigma_pos_m=4.0) < -5
+    assert kinematic_llr(a, v, off, v, 2.0, sigma_pos_m=4.0, sigma_time_s=0.3) == 0.0
+    jump = np.array([500 + 3000, 0, 9000.0])
+    assert kinematic_llr(a, v, jump, v, 2.0, sigma_pos_m=4.0, sigma_time_s=0.3) < -5
+
+
+def _pair(sensor_id, offset_m, nac_p=10):
+    """Two messages 2 s apart at 250 m/s east; the second is offset_m further east."""
+    def det(t, east):
+        return {"sensor_id": sensor_id, "sensor_type": "adsb", "ts": int(t * 1000),
+                "lat": 42.1, "lon": -72.56 + east / 82_600, "alt_m": 9000.0, "id_hint": "abc",
+                "gs_mps": 250.0, "track_deg": 90.0, "nac_p": nac_p}
+    frame = LocalFrame(42.1, -72.56, 0.0)
+    return [AdsbObservation.from_detection(det(0, 0), frame),
+            AdsbObservation.from_detection(det(2, 500 + offset_m), frame)]
+
+
+def test_public_feed_gets_a_bigger_timing_allowance():
+    feed, own = _pair("net-adsb.lol", 150), _pair("adsb-1", 150)
+    assert feed[0].public_feed and feed[0].sensor_id == "net-adsb.lol" and not own[0].public_feed
+    kin = {}
+    for name, obs in (("feed", feed), ("own", own)):
+        eng = TrustEngine(None)
+        for o in obs:
+            eng.observe_adsb(o)
+        kin[name] = eng.tracks["abc"].contributions.get("kinematics", 0.0)
+    assert kin["own"] < 0 and kin["feed"] == 0
+
+
+@pytest.mark.parametrize("nac_p", [0, None])
+def test_unknown_accuracy_gives_no_movement_evidence(nac_p):
+    eng = TrustEngine(None)
+    for o in _pair("adsb-1", 3000, nac_p=nac_p):  # a 3 km jump
+        eng.observe_adsb(o)
+    assert eng.tracks["abc"].contributions.get("kinematics", 0.0) == 0
+    eng = TrustEngine(None)
+    for o in _pair("adsb-1", 3000, nac_p=9):  # stated accuracy: the jump counts
+        eng.observe_adsb(o)
+    assert eng.tracks["abc"].contributions["kinematics"] < 0
+
+
+def test_altitude_consensus_does_not_extrapolate():
+    # neighbors all low (0.4 to 1.8 km), as on the real recording; the gap grows ~2 cm/m
+    baro = np.array([400, 600, 750, 1000, 1400, 1800.0])
+    offsets = -50 - 0.02 * baro
+    far_above, resid = altitude_consensus_llr(4854, 4854 - 114, baro, offsets)
+    assert far_above == 0.0 and resid is None
+    # within the 500 m margin it is still checked
+    near, resid = altitude_consensus_llr(2100, 2100 - 50 - 42, baro, offsets)
+    assert resid == pytest.approx(0, abs=5) and near > 0
+    odd, _ = altitude_consensus_llr(2100, 2100 + 300, baro, offsets)
+    assert odd < -3
 
 
 def test_altitude_consensus_flags_odd_offset():
