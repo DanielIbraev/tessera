@@ -4,57 +4,109 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tessera</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='6' height='6' fill='%23257de0'/%3E%3Crect x='9' y='1' width='6' height='6' fill='%2300b894'/%3E%3Crect x='1' y='9' width='6' height='6' fill='%2300b894'/%3E%3Crect x='9' y='9' width='6' height='6' fill='%23f47230'/%3E%3C/svg%3E">
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
   <!-- CesiumJS 1.148 from Cesium's official CDN -->
   <script src="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Cesium.js"></script>
   <link href="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
   <link href="/static/style.css" rel="stylesheet">
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <span class="tiles" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-      <span class="name">TESSERA</span>
-      <span class="sub">airspace mosaic</span>
+  <!-- Every element on this page is driven by data from the server or does something
+       when used. See docs/interface.md for the full list. -->
+  <header id="topbar">
+    <div class="brand" aria-label="TESSERA">
+      <img src="/static/mark.svg" alt="" width="18" height="18">
+      <span class="word">TESSERA</span>
     </div>
-    <span id="mode" class="pill">connecting</span>
-    <div class="stats">
-      <div><span class="k">Tracks</span><span class="v" id="st-tracks">0</span></div>
-      <div><span class="k">Suspect</span><span class="v" id="st-suspect">0</span></div>
-      <div><span class="k">Msgs/s</span><span class="v" id="st-rate">0</span></div>
-      <div><span class="k">Camera</span><span class="v" id="st-camera">-</span></div>
-      <div><span class="k">Signal check</span><span class="v" id="st-signal">-</span></div>
+    <div class="seg">
+      <span class="lbl">Source</span>
+      <span id="mode" class="val">connecting</span>
     </div>
-    <div class="right">
-      <button id="answer-key" class="ghost" hidden aria-pressed="false" title="Simulation only: reveal which aircraft are spoofs">Answer key</button>
-      <span id="clock" class="clock">--:--:-- UTC</span>
-      <span id="conn" class="conn" title="WebSocket connection"><i></i><span>offline</span></span>
+    <div class="seg">
+      <span class="lbl">Data time</span>
+      <span id="clock" class="val mono">--:--:--Z</span>
     </div>
+    <div class="seg sensors">
+      <span class="lbl">Sensors</span>
+      <div id="sensor-chips" class="chips"></div>
+    </div>
+    <div class="spacer"></div>
+    <button id="truth" class="btn" type="button" hidden aria-pressed="false"
+            title="Simulation only: show which aircraft the simulator made fake">Sim truth</button>
+    <div class="seg">
+      <div id="units" class="segmented" role="group" aria-label="Units">
+        <button type="button" data-units="aviation" title="Feet, knots, nautical miles">FT · KT</button>
+        <button type="button" data-units="metric" title="Meters, km/h, kilometers">M · KM/H</button>
+      </div>
+    </div>
+    <div id="link" class="link" title="Connection to the Tessera server"><i></i><span>Offline</span></div>
   </header>
+
   <main>
-    <div id="map"></div>
-    <div id="legend" class="card">
-      <div class="lg"><span class="sw trusted"></span>Trusted</div>
-      <div class="lg"><span class="sw checking"></span>Checking</div>
-      <div class="lg"><span class="sw suspect"></span>Spoof suspected</div>
-      <div class="lg"><span class="sw fence"></span>Geofence</div>
-      <div class="lg"><span class="sw camview"></span>Camera view</div>
-      <div class="lg"><span class="sw ray"></span>Camera sighting, no ID</div>
-    </div>
-    <section id="details" class="card" hidden aria-live="polite"></section>
-    <aside id="sidebar">
-      <section class="panel tracks">
-        <h2>Tracks <span class="hint">ranked by threat</span></h2>
-        <ol id="track-list"></ol>
-        <p id="no-tracks" class="empty">Waiting for aircraft...</p>
-      </section>
-      <section class="panel alerts">
-        <h2>Alerts</h2>
-        <ol id="alert-list"></ol>
-        <p id="no-alerts" class="empty">No alerts yet.</p>
-      </section>
+    <aside id="left" class="panel" aria-label="Tracks">
+      <div class="phead">
+        <h2>Tracks</h2>
+        <span id="track-count" class="count mono">0</span>
+      </div>
+      <div class="search">
+        <input id="search" type="search" placeholder="Search callsign, ICAO, type" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
+      </div>
+      <div id="filters" class="filters" role="radiogroup" aria-label="Filter by status"></div>
+      <div id="cols" class="cols" role="row">
+        <span></span>
+        <button type="button" data-sort="name">Track</button>
+        <button type="button" data-sort="alt">Alt</button>
+        <button type="button" data-sort="range">Rng</button>
+        <button type="button" data-sort="threat">Threat</button>
+      </div>
+      <ol id="track-list" class="rows"></ol>
+      <p id="track-empty" class="empty">Waiting for data</p>
+    </aside>
+
+    <section id="mapwrap" aria-label="Map">
+      <div id="map"></div>
+      <div class="mapctl" role="toolbar" aria-label="Map controls">
+        <button type="button" id="btn-home" title="Back to the site view">
+          <svg viewBox="0 0 16 16"><path d="M8 2v3M8 11v3M2 8h3M11 8h3"/><circle cx="8" cy="8" r="3"/></svg>
+        </button>
+        <button type="button" id="btn-north" title="Point the map north">
+          <svg viewBox="0 0 16 16"><path class="fill" d="M8 1.5 11 9H5z"/><path d="M5 9h6l-3 5.5z"/></svg>
+        </button>
+        <button type="button" id="btn-dim" title="Switch between 3D and a flat 2D map"><span>3D</span></button>
+        <button type="button" id="btn-layers" title="Choose what the map shows" aria-expanded="false">
+          <svg viewBox="0 0 16 16"><path d="M8 2 14 5.5 8 9 2 5.5z"/><path d="M2 8.5 8 12l6-3.5"/><path d="M2 11.5 8 15l6-3.5"/></svg>
+        </button>
+      </div>
+      <div id="layers" class="popover" hidden>
+        <h3>Map layers</h3>
+        <div id="layer-list"></div>
+      </div>
+      <div id="map-note" class="map-note" hidden></div>
+    </section>
+
+    <aside id="right" class="panel" aria-label="Inspector" hidden>
+      <div id="inspector"></div>
     </aside>
   </main>
+
+  <footer id="events">
+    <div id="playback" class="playback" hidden>
+      <span class="lbl">Playback</span>
+      <button type="button" id="btn-play" class="btn" title="Pause or resume (space)">Pause</button>
+      <div id="speeds" class="segmented" role="group" aria-label="Playback speed"></div>
+    </div>
+    <div class="timeline">
+      <div class="phead"><h2>Events</h2><span class="hint">last 15 minutes</span></div>
+      <svg id="tl" role="img" aria-label="Events over the last 15 minutes"></svg>
+    </div>
+    <div class="log">
+      <ol id="event-list" class="rows"></ol>
+      <p id="event-empty" class="empty">No events yet</p>
+    </div>
+  </footer>
+  <div id="tip" class="tip" hidden></div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>
