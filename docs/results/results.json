@@ -1,0 +1,227 @@
+{
+  "seeds": 5,
+  "sim_minutes_per_seed": 30.0,
+  "rssi_model_example": {
+    "a_dbfs_at_1km": -0.24051859962078792,
+    "sigma_db": 2.639563215765542,
+    "tau_db": 3.0,
+    "slope_db_per_decade": 20.0
+  },
+  "calibration": {
+    "true_camera": {
+      "heading_deg": 200.0,
+      "tilt_deg": 35.0,
+      "roll_deg": 1.5,
+      "focal_px": 985.51,
+      "hfov_deg": 66.0,
+      "k1": -0.05
+    },
+    "phone_compass_camera": {
+      "heading_deg": 207.0,
+      "tilt_deg": 32.5,
+      "roll_deg": -0.0,
+      "focal_px": 938.2,
+      "hfov_deg": 68.6,
+      "k1": 0.0
+    },
+    "solved_camera_seed0": {
+      "heading_deg": 200.0,
+      "tilt_deg": 34.983,
+      "roll_deg": 1.497,
+      "focal_px": 985.45,
+      "hfov_deg": 66.004,
+      "k1": -0.05092
+    },
+    "rounds_seed0": [
+      {
+        "stage": "coarse_align",
+        "inliers": 121,
+        "heading_deg": 200.251,
+        "tilt_deg": 35.327,
+        "roll_deg": 1.589,
+        "focal_px": 938.2,
+        "hfov_deg": 68.6,
+        "k1": 0.0
+      },
+      {
+        "gate_deg": 4.0,
+        "pairs": 121,
+        "heading_deg": 199.979,
+        "tilt_deg": 35.033,
+        "roll_deg": 1.445,
+        "focal_px": 972.44,
+        "hfov_deg": 66.701,
+        "k1": 0.0,
+        "n_pairs": 121,
+        "n_inliers": 121,
+        "rms_px": 3.388,
+        "median_error_deg": 0.1428
+      },
+      {
+        "gate_deg": 2.0,
+        "pairs": 121,
+        "heading_deg": 200.0,
+        "tilt_deg": 34.983,
+        "roll_deg": 1.497,
+        "focal_px": 985.45,
+        "hfov_deg": 66.004,
+        "k1": -0.05092,
+        "n_pairs": 121,
+        "n_inliers": 121,
+        "rms_px": 2.535,
+        "median_error_deg": 0.119
+      },
+      {
+        "gate_deg": 1.0,
+        "pairs": 121,
+        "heading_deg": 200.0,
+        "tilt_deg": 34.983,
+        "roll_deg": 1.497,
+        "focal_px": 985.45,
+        "hfov_deg": 66.004,
+        "k1": -0.05092,
+        "n_pairs": 121,
+        "n_inliers": 121,
+        "rms_px": 2.535,
+        "median_error_deg": 0.119
+      }
+    ],
+    "before": {
+      "n": 1243,
+      "mean": 6.651735003030289,
+      "median": 6.923771023049642,
+      "p95": 8.086641921304954
+    },
+    "after": {
+      "n": 1243,
+      "mean": 0.1334763894330685,
+      "median": 0.12220758254488855,
+      "p95": 0.2648057657048497
+    },
+    "bearing_before": {
+      "n": 1243,
+      "mean": 7.08296024858608,
+      "median": 7.123531759985809,
+      "p95": 7.759219661886533
+    },
+    "bearing_after": {
+      "n": 1243,
+      "mean": 0.101814251145773,
+      "median": 0.08399315728220813,
+      "p95": 0.2700960806123559
+    }
+  },
+  "trust": {
+    "no_camera": {
+      "genuine_tracks": 230,
+      "genuine_hours": 25.36,
+      "false_alerts": 1,
+      "genuine_tracks_alerted": 1,
+      "false_alerts_per_track_hour": 0.039,
+      "auc_all": 0.7737,
+      "by_type": {
+        "ghost": {
+          "n": 20,
+          "detected": 17,
+          "detection_rate": 0.85,
+          "median_time_to_flag_s": 14.9,
+          "auc": 0.9657,
+          "crossed_camera_view": 10,
+          "detected_when_in_view": 8
+        },
+        "ghost_matched": {
+          "n": 20,
+          "detected": 13,
+          "detection_rate": 0.65,
+          "median_time_to_flag_s": 21.8,
+          "auc": 0.9635,
+          "crossed_camera_view": 2,
+          "detected_when_in_view": 2
+        },
+        "drift": {
+          "n": 30,
+          "detected": 0,
+          "detection_rate": 0.0,
+          "median_time_to_flag_s": null,
+          "auc": 0.5191,
+          "crossed_camera_view": 15,
+          "detected_when_in_view": 0
+        }
+      }
+    },
+    "compass_camera": {
+      "genuine_tracks": 230,
+      "genuine_hours": 25.36,
+      "false_alerts": 40,
+      "genuine_tracks_alerted": 40,
+      "false_alerts_per_track_hour": 1.577,
+      "auc_all": 0.7808,
+      "by_type": {
+        "ghost": {
+          "n": 20,
+          "detected": 19,
+          "detection_rate": 0.95,
+          "median_time_to_flag_s": 14.9,
+          "auc": 0.9117,
+          "crossed_camera_view": 10,
+          "detected_when_in_view": 10
+        },
+        "ghost_matched": {
+          "n": 20,
+          "detected": 13,
+          "detection_rate": 0.65,
+          "median_time_to_flag_s": 21.8,
+          "auc": 0.8565,
+          "crossed_camera_view": 2,
+          "detected_when_in_view": 2
+        },
+        "drift": {
+          "n": 30,
+          "detected": 11,
+          "detection_rate": 0.367,
+          "median_time_to_flag_s": 87.5,
+          "auc": 0.643,
+          "crossed_camera_view": 15,
+          "detected_when_in_view": 11
+        }
+      }
+    },
+    "calibrated_camera": {
+      "genuine_tracks": 230,
+      "genuine_hours": 25.36,
+      "false_alerts": 1,
+      "genuine_tracks_alerted": 1,
+      "false_alerts_per_track_hour": 0.039,
+      "auc_all": 0.884,
+      "by_type": {
+        "ghost": {
+          "n": 20,
+          "detected": 19,
+          "detection_rate": 0.95,
+          "median_time_to_flag_s": 17.1,
+          "auc": 0.9893,
+          "crossed_camera_view": 10,
+          "detected_when_in_view": 10
+        },
+        "ghost_matched": {
+          "n": 20,
+          "detected": 13,
+          "detection_rate": 0.65,
+          "median_time_to_flag_s": 21.8,
+          "auc": 0.9648,
+          "crossed_camera_view": 2,
+          "detected_when_in_view": 2
+        },
+        "drift": {
+          "n": 30,
+          "detected": 10,
+          "detection_rate": 0.333,
+          "median_time_to_flag_s": 71.5,
+          "auc": 0.7599,
+          "crossed_camera_view": 15,
+          "detected_when_in_view": 10
+        }
+      }
+    }
+  }
+}

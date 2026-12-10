@@ -1,0 +1,10 @@
+[project]
+name = "tessera"
+version = "0.1.0"
+description = "Open-source airspace awareness from cheap sensors, with a trust layer."
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["slow: end-to-end simulation (about 10 s)"]

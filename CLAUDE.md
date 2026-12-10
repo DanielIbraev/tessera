@@ -17,7 +17,10 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
 - server/ingest: subscribes to MQTT, writes every detection to TimescaleDB
 - server/fusion: Kalman filter per track + Hungarian assignment with gating
 - server/trust: camera self-calibration and per-track trust score (see
-  docs/rfc-001-trust-layer.md)
+  docs/rfc-001-trust-layer.md). camera.py (pinhole model), calibrate.py (RANSAC +
+  least squares), evidence.py (the physics checks), engine.py (P(genuine) per track),
+  sim.py + evaluate.py (simulated spoofs and scoring). Run `python -m pytest` and
+  `python -m server.trust.evaluate` after changing any of it.
 - server/api: FastAPI, pushes tracks to the browser over a WebSocket
 - web: CesiumJS map with tracks, trails, sidebar, geofences, alerts, trust badges
 - server/copilot: (stretch) local LLM (Ollama) turns questions into read-only SQL

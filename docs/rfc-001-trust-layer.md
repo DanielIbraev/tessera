@@ -1,6 +1,6 @@
 # RFC 001: The trust layer
 
-Status: proposed · Cost: $0 extra hardware · Time: about 15 hours over weeks 4 and 5
+Status: implemented and tested in simulation (Dec 10, 2026); real-data evaluation pending hardware · Cost: $0 extra hardware
 
 ## The problem
 
@@ -86,3 +86,28 @@ ratios, sequential testing and ROC analysis are the same tools as fraud detectio
 also turns one measured result into three (calibration error, spoof detection AUC,
 time to flag), and it's a question the defense world cares about: GPS spoofing and
 jamming of real aircraft are a live problem.
+
+## Implementation notes (Dec 10, 2026)
+
+What changed from the plan above while building it, and why:
+
+- **Calibration starts with RANSAC.** With the aim 7° off, the nearest aircraft to a
+  detection is often the wrong one, so plain least squares converged to 3° instead of
+  0.1°. Now two random detection/aircraft pairs propose a rotation (Wahba's problem, solved
+  by SVD), the rotation most pairs agree with wins, and least squares refines it.
+- **Rotation, not angles, inside the solver.** Calibration solves for a small correction
+  rotation, so a camera pointing nearly straight up (where heading and roll blur together)
+  still calibrates. Tested at 88° tilt.
+- **The signal-strength offset is anchored.** Each aircraft's personal offset is modeled
+  as mean-reverting (Ornstein-Uhlenbeck) rather than free to drift, so a ghost 25 dB too
+  loud can't slowly "learn" its way back to looking normal.
+- **Checks a spoofer can pass only lower trust.** Kinematics and the altitude check
+  return 0 when consistent: a careful spoofer is consistent too, so consistency proves
+  little. Signal strength and the camera can raise trust, because those are hard to fake.
+- **The camera uses the actual angle, not hit-or-miss.** A real aircraft seen 9° away from
+  where it claims to be is strong evidence of a false position. Detections that other
+  trusted tracks explain are set aside first.
+- **Clipped log-odds (CUSUM-style).** Trust is capped at P = 0.993, so a long honest
+  history can't hide a spoof that starts mid-flight.
+
+Simulation results are in [docs/results](results/README.md).
