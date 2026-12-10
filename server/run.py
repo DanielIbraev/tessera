@@ -30,21 +30,24 @@ def build_sim(args, site):
     from server.trust.calibrate import auto_calibrate
     from server.trust.evaluate import fit_rssi_on_clean_day
     from server.trust.sim import simulate
+    from server.trust.sim_drones import add_drones
 
     sim = simulate(args.seed)
+    start_ms = int(time.time() * 1000) - int(args.start_at * 1000)
+    drone_detections, drone_key = add_drones(sim, site, start_ms, args.seed)  # before sim_detections
     print("calibrating the simulated camera on a previous simulated day...")
     phone_camera, _ = camera_from_site(site)
     calib = auto_calibrate(simulate(args.seed + 100).frames, phone_camera)
     print(f"  camera: {calib.summary()}")
     rssi = fit_rssi_on_clean_day(args.seed)
-    start_ms = int(time.time() * 1000) - int(args.start_at * 1000)
-    detections = sim_detections(sim, site, start_ms)
+    detections = sorted(sim_detections(sim, site, start_ms) + drone_detections, key=lambda d: d["ts"])
     truth = sim_truth(sim)
     key = {}
     callsign_of = {d["id_hint"]: d.get("callsign") for d in detections if d.get("id_hint")}
     for icao, kind in truth.items():
         key[icao] = {"kind": kind, "callsign": callsign_of.get(icao)}
-    print("answer key (spoofed aircraft):", ", ".join(f"{v['callsign']}={v['kind']}" for v in key.values()))
+    key.update(drone_key)
+    print("answer key (spoofed aircraft):", ", ".join(f"{v['callsign'] or k}={v['kind']}" for k, v in key.items()))
     pipeline = Pipeline(site, rssi_model=rssi, camera=calib.camera, camera_calibrated=True, mode="sim")
     pipeline.calibration_info = calib.summary()
     return pipeline, detections, key
@@ -76,8 +79,11 @@ async def ticker(state, pipeline, mqtt_client=None, clock=None):
     from server.common import bus
     while True:
         await asyncio.sleep(0.5)
+        t0 = time.perf_counter()
         pipeline.tick(clock.now() if clock is not None else None)
         snap = pipeline.snapshot()
+        # how long fusion took (tracker, trust, threat, snapshot): shown in the top bar
+        snap["stats"]["fusion_ms"] = round((time.perf_counter() - t0) * 1000, 1)
         snap["playback"] = clock.state() if clock is not None else None
         await broadcast(state, json.dumps(snap, separators=(",", ":")))
         if mqtt_client is not None:

@@ -20,6 +20,8 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from server.ingest.sample import SENSITIVE
+
 WEB = Path(__file__).resolve().parents[2] / "web"
 
 
@@ -46,7 +48,10 @@ def create_app(state: AppState, lifespan=None) -> FastAPI:
     @app.get("/api/config")
     def config():
         return {"cesium_token": state.cesium_token, "mode": state.mode,
-                "site": state.site_public, "has_answer_key": state.answer_key is not None}
+                "site": state.site_public, "has_answer_key": state.answer_key is not None,
+                # places the console hides in privacy mode (posts must not show them)
+                "privacy_masks": [{"name": n, "lat": la, "lon": lo, "radius_m": 10000}
+                                  for n, (la, lo) in SENSITIVE.items()]}
 
     @app.get("/api/snapshot")
     def snapshot():

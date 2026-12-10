@@ -26,6 +26,14 @@ from server.trust.evidence import (
     kinematic_llr, position_sigma_m)
 
 
+# A small drone is a few pixels across at a couple of hundred meters, so the camera's
+# chance of seeing one falls off far sooner than for an airliner. Assumed, not measured:
+# fit it from the first days of real footage, like the aircraft model.
+# A drone's broadcast position is also good to only a few meters, which is a few degrees
+# at 100 m, so a sighting can sit further from where it claims to be.
+DRONE_DETECTION = DetectionModel(pd_max=0.8, range_50_m=150.0, width_m=40.0, sigma_deg=2.0)
+
+
 @dataclass
 class AdsbObservation:
     icao: str
@@ -39,6 +47,9 @@ class AdsbObservation:
     nic: int | None = None
     nac_p: int | None = None
     sil: int | None = None
+    # "adsb" or "remoteid". Both are unauthenticated broadcasts, so both get the same
+    # checks; drones only differ in how far away the camera can see them.
+    source: str = "adsb"
 
     @property
     def velocity_en(self) -> np.ndarray | None:
@@ -56,7 +67,8 @@ class AdsbObservation:
                    enu=np.asarray(enu, float), alt_baro_m=msg.get("alt_baro_m"),
                    alt_geom_m=msg.get("alt_geom_m"), gs_mps=msg.get("gs_mps"),
                    track_deg=msg.get("track_deg"), rssi_dbfs=msg.get("rssi_dbfs"),
-                   nic=msg.get("nic"), nac_p=msg.get("nac_p"), sil=msg.get("sil"))
+                   nic=msg.get("nic"), nac_p=msg.get("nac_p"), sil=msg.get("sil"),
+                   source=msg.get("sensor_type", "adsb"))
 
 
 @dataclass
@@ -120,11 +132,13 @@ class TrustEngine:
     def __init__(self, rssi_model: RssiModel | None, *, receiver_enu=(0.0, 0.0, 0.0),
                  camera: CameraModel | None = None,
                  detection_model: DetectionModel | None = None,
+                 drone_detection_model: DetectionModel | None = None,
                  config: TrustConfig | None = None, record_history: bool = False):
         self.rssi_model = rssi_model
         self.receiver_enu = np.asarray(receiver_enu, float)
         self.camera = camera
         self.detection_model = detection_model or DetectionModel()
+        self.drone_detection_model = drone_detection_model or DRONE_DETECTION
         self.cfg = config or TrustConfig()
         self.record_history = record_history
         self.tracks: dict[str, TrackTrust] = {}
@@ -202,13 +216,15 @@ class TrustEngine:
                           cfg.rssi_llr_clip, obs.ts)
                 tr.rssi_buf, tr.rssi_window_start = [], None
 
-        # 3. GPS vs barometric altitude, against trusted neighbors
-        if (obs.alt_baro_m is not None and obs.alt_geom_m is not None
+        # 3. GPS vs barometric altitude, against trusted neighbors. Aircraft only: a
+        # drone's barometer is a different instrument, so it isn't held to the planes' pattern.
+        if (obs.source == "adsb" and obs.alt_baro_m is not None and obs.alt_geom_m is not None
                 and obs.ts - tr.last_alt_ts >= cfg.alt_interval_s):
             peers_baro, peers_off = [], []
             for other in self.tracks.values():
                 o = other.last
-                if (other is tr or o is None or o.alt_baro_m is None or o.alt_geom_m is None
+                if (other is tr or o is None or o.source != "adsb"
+                        or o.alt_baro_m is None or o.alt_geom_m is None
                         or other.p_genuine < 0.5 or obs.ts - o.ts > cfg.alt_peer_max_age_s):
                     continue
                 peers_baro.append(o.alt_baro_m)
@@ -253,10 +269,12 @@ class TrustEngine:
             ang = np.empty((0, len(ids)))
         # A detection sitting on a trusted track's predicted spot is "explained" by it,
         # so it can't count as an offset sighting for some other track.
+        models = [self.drone_detection_model if self.tracks[i].last.source == "remoteid" else dm
+                  for i in ids]
         explained_by = np.full(len(rays), -1)
         for d in range(len(rays)):
             j = int(np.argmin(ang[d]))
-            if (ang[d, j] <= 3 * dm.sigma_deg
+            if (ang[d, j] <= 3 * models[j].sigma_deg
                     and self.tracks[ids[j]].p_genuine >= 0.5):
                 explained_by[d] = j
 
@@ -267,12 +285,13 @@ class TrustEngine:
             pred = fresh[icao]
             if not cam.in_view(pred[None], margin_px=-20)[0]:
                 continue
-            pd = dm.pd(float(np.linalg.norm(pred - cam.position_enu)))
+            model = models[j]
+            pd = model.pd(float(np.linalg.norm(pred - cam.position_enu)))
             if pd < cfg.cam_min_pd:
                 continue
             usable = (explained_by == -1) | (explained_by == j)
             nearest = float(ang[usable, j].min()) if usable.any() else None
-            self._add(tr, "camera", camera_llr(nearest, pd, dm), cfg.cam_llr_clip, ts)
+            self._add(tr, "camera", camera_llr(nearest, pd, model), cfg.cam_llr_clip, ts)
             tr.last_cam_ts = ts
 
     # ---- outputs --------------------------------------------------------------------

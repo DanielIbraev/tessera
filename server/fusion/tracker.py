@@ -77,7 +77,8 @@ def measurement_from_detection(det: dict, frame) -> Measurement:
         vel = np.array([det["gs_mps"] * np.sin(t), det["gs_mps"] * np.cos(t),
                         det.get("vrate_mps", 0.0) or 0.0])
     meta = {k: det[k] for k in ("callsign", "registration", "aircraft_type", "category",
-                                "squawk", "on_ground", "mil", "source") if k in det}
+                                "squawk", "on_ground", "mil", "source", "ua_type", "id_type")
+            if k in det}
     return Measurement(ts=det["ts"] / 1000.0, enu=np.asarray(enu, float), sigma_h=sigma_h,
                        sigma_v=max(sigma_h, 15.0), id_hint=det.get("id_hint"), velocity=vel,
                        sensor_type=det.get("sensor_type", "adsb"),

@@ -85,3 +85,14 @@ def test_range_bearing_and_zones():
     assert tr["zones"] == ["Field"]
     assert 150 < tr["range_m"] < 350 and 20 < tr["bearing_deg"] < 60
     assert all("points" in r for r in tr["threat"]["reasons"])
+
+
+def test_observed_coverage_by_direction():
+    from server.pipeline import SensorStats
+    st = SensorStats("adsb", en=(100.0, 0.0))
+    st.note_position(100.0, 5000.0)    # 5 km due north of the sensor
+    st.note_position(100.0, 3000.0)    # nearer, same direction: keeps the farthest
+    st.note_position(-1900.0, 0.0)     # 2 km due west
+    assert st.reach_m[0] == 5000.0
+    assert st.reach_m[27] == 2000.0    # the 270-280 degree slice
+    assert sum(1 for r in st.reach_m if r) == 2

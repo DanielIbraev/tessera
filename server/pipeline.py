@@ -28,9 +28,12 @@ class SensorStats:
     console can show whether each node is alive."""
     BUCKET_S = 5
     KEEP = 60  # buckets: 5 minutes
+    SECTORS = 36  # observed coverage, in 10-degree slices
 
-    def __init__(self, sensor_type: str):
+    def __init__(self, sensor_type: str, en=(0.0, 0.0)):
         self.type = sensor_type
+        self.en = en  # where the sensor is (east, north meters from the origin)
+        self.reach_m = [0.0] * self.SECTORS  # farthest report heard in each direction
         self.count = 0
         self.last_ts: float | None = None
         self.buckets: deque = deque()  # [bucket index, count], oldest first
@@ -50,6 +53,14 @@ class SensorStats:
                     break
         while self.buckets and self.buckets[0][0] <= self.buckets[-1][0] - self.KEEP:
             self.buckets.popleft()
+
+    def note_position(self, east: float, north: float) -> None:
+        """Observed coverage: how far away this sensor has heard something, by direction.
+        A receiver's real range depends on its antenna, the terrain and the buildings
+        around it, so we measure it instead of drawing a theoretical circle."""
+        de, dn = east - self.en[0], north - self.en[1]
+        sector = int((np.degrees(np.arctan2(de, dn)) % 360) // (360 / self.SECTORS)) % self.SECTORS
+        self.reach_m[sector] = max(self.reach_m[sector], float(np.hypot(de, dn)))
 
     def rate_history(self, now: float) -> list:
         """Messages per second in each finished 5 s bucket, oldest first. The bucket
@@ -107,7 +118,8 @@ class Pipeline:
         self.callsigns: dict = {}  # id_hint -> callsign, for readable alerts
         # every sensor the site expects, plus any that turn up (like a public feed)
         self.sensors: dict[str, SensorStats] = {
-            sd["id"]: SensorStats(sd.get("type", "other")) for sd in site.sensors if sd.get("id")}
+            sd["id"]: SensorStats(sd.get("type", "other"), tuple(site.sensor_enu(sd)[:2]))
+            for sd in site.sensors if sd.get("id")}
         self.history: dict[str, deque] = {}  # track id -> (ts, p_genuine, alt_m) samples
         self._history_ts = -1e9
 
@@ -123,10 +135,12 @@ class Pipeline:
             if self._batch_start is None or ts - self._batch_start >= self.batch_s:
                 self._flush()
                 self._batch_start = ts
-            self._batch.append(measurement_from_detection(det, self.frame))
+            m = measurement_from_detection(det, self.frame)
+            self._batch.append(m)
+            self.sensors[sid].note_position(float(m.enu[0]), float(m.enu[1]))
             if det.get("id_hint") and det.get("callsign"):
                 self.callsigns[det["id_hint"]] = det["callsign"]
-            if st == "adsb" and det.get("id_hint"):
+            if st in ("adsb", "remoteid") and det.get("id_hint"):
                 self.trust.observe_adsb(AdsbObservation.from_detection(det, self.frame))
         elif det.get("kind") == "bearings":
             self._flush()
@@ -148,18 +162,23 @@ class Pipeline:
         tracks = self.tracker.confirmed()
         dirs, ids = [], []
         cam_pos = self.camera.position_enu if self.camera is not None else np.zeros(3)
+        gates = []
         for tr in tracks:
             x, _ = tr.predicted(ts)
             d = x[:3] - cam_pos
-            dirs.append(d / np.linalg.norm(d))
+            dist = float(np.linalg.norm(d))
+            dirs.append(d / dist)
             ids.append(tr.id)
+            # 1 degree, or 15 m of position error at this range if that's wider: it only
+            # widens for things closer than about 900 m, i.e. drones
+            gates.append(max(1.0, float(np.degrees(np.arctan(15.0 / dist)))))
         self.bearings = []
         for k, d in enumerate(dets):
             match = None
             if rays is not None and dirs:
                 ang = np.degrees(np.arccos(np.clip(np.array(dirs) @ rays[k], -1, 1)))
                 j = int(np.argmin(ang))
-                if ang[j] < (1.0 if self.camera_calibrated else 8.0):
+                if ang[j] < (gates[j] if self.camera_calibrated else 8.0):
                     match = ids[j]
             if rays is not None:
                 b = float(np.degrees(np.arctan2(rays[k][0], rays[k][1])) % 360)
@@ -267,7 +286,9 @@ class Pipeline:
             east, north = float(tr.x[0]), float(tr.x[1])
             tracks.append({
                 "id": tr.id, "icao": tr.id_hint, "callsign": tr.meta.get("callsign"),
-                "registration": tr.meta.get("registration"), "type": tr.meta.get("aircraft_type"),
+                "registration": tr.meta.get("registration"),
+                "type": tr.meta.get("aircraft_type") or tr.meta.get("ua_type"),
+                "drone": "remoteid" in tr.sources, "id_type": tr.meta.get("id_type"),
                 "category": tr.meta.get("category"), "squawk": tr.meta.get("squawk"),
                 "mil": bool(tr.meta.get("mil")), "on_ground": bool(tr.meta.get("on_ground")),
                 "lat": round(float(lat), 6), "lon": round(float(lon), 6), "alt_m": round(float(alt), 1),
@@ -286,7 +307,8 @@ class Pipeline:
         fresh_bearings = self.bearings if self.now - self._bearings_ts < 3 else []
         sensors = [{"id": sid, "type": st.type, "status": st.status(self.now), "count": st.count,
                     "age_s": None if st.last_ts is None else round(self.now - st.last_ts, 1),
-                    "rate": st.rate(self.now), "rate_history": st.rate_history(self.now)}
+                    "rate": st.rate(self.now), "rate_history": st.rate_history(self.now),
+                    "reach_m": [round(r, -1) for r in st.reach_m]}
                    for sid, st in self.sensors.items()]
         return {
             "type": "snapshot", "ts": int(self.now * 1000), "mode": self.mode,
