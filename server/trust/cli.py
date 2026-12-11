@@ -1,6 +1,7 @@
 """Calibrate the sensors from a recording.
 
     python -m server.trust.cli calibrate-camera data/raw/day1.jsonl.gz
+    python -m server.trust.cli calibrate-camera data/raw/day1.jsonl.gz --camera cam-2
     python -m server.trust.cli fit-rssi data/raw/clean_day.jsonl.gz
 
 calibrate-camera: the camera only knows where it points from a phone compass, which
@@ -29,7 +30,7 @@ import numpy as np
 
 from server.common.recording import load_sorted
 from server.common.site import load_site
-from server.sources import CALIBRATION_PATH, RSSI_MODEL_PATH, camera_from_site
+from server.sources import CALIBRATION_PATH, RSSI_MODEL_PATH, camera_from_site, extra_cameras_from_site
 from server.trust.calibrate import Frame, angular_errors, auto_calibrate, collect_pairs, \
     error_stats, interpolate_positions
 from server.trust.evidence import RssiModel
@@ -49,14 +50,16 @@ def adsb_tracks(detections, frame) -> dict:
     return tracks
 
 
-def build_frames(detections, frame, max_gap_s: float = 5.0) -> list[Frame]:
+def build_frames(detections, frame, max_gap_s: float = 5.0, camera_id: str | None = None) -> list[Frame]:
     """One calibration Frame per camera message: the detections' pixels, plus where
     every ADS-B aircraft was at that instant (interpolated between its reports, never
-    across a gap longer than max_gap_s)."""
+    across a gap longer than max_gap_s). With camera_id, only that camera's messages."""
     tracks = adsb_tracks(detections, frame)
     frames = []
     for d in detections:
         if d.get("sensor_type") != "camera" or d.get("kind") != "bearings":
+            continue
+        if camera_id is not None and d.get("sensor_id") != camera_id:
             continue
         ts = d["ts"] / 1000.0
         ids, enu = [], []
@@ -73,13 +76,28 @@ def build_frames(detections, frame, max_gap_s: float = 5.0) -> list[Frame]:
     return frames
 
 
-def calibrate_camera(recording, site_path=None, out=CALIBRATION_PATH) -> dict:
+def calibrate_camera(recording, site_path=None, out=None, camera_id=None) -> dict:
+    """Calibrate the first camera in the site config, or the one named by camera_id.
+    The first camera's result goes to config/camera_calibration.json, any other's to
+    config/camera_calibration_<id>.json (where run.py looks for it)."""
     site = load_site(site_path)
-    initial, _ = camera_from_site(site, calibration_path=Path("/nonexistent"))  # compass values
-    if initial is None:
+    cams = [s for s in site.sensors if s.get("type") == "camera"]
+    if not cams:
         raise SystemExit("no camera in the site config")
+    first_id = cams[0].get("id")
+    camera_id = camera_id or first_id
+    if camera_id == first_id:
+        initial, _ = camera_from_site(site, calibration_path=Path("/nonexistent"))  # compass values
+        out = out or CALIBRATION_PATH
+    else:
+        extra = extra_cameras_from_site(site, config_dir=Path("/nonexistent"))
+        if camera_id not in extra:
+            raise SystemExit(f"no camera {camera_id!r} in the site config")
+        initial = extra[camera_id][0]
+        out = out or CALIBRATION_PATH.with_name(f"camera_calibration_{camera_id}.json")
     detections = load_sorted(recording)
-    frames = build_frames(detections, site.frame)
+    # with one camera, older recordings may not carry its id: take every camera message
+    frames = build_frames(detections, site.frame, camera_id=camera_id if len(cams) > 1 else None)
     n_det = sum(len(f.detections_uv) for f in frames)
     print(f"{len(frames)} camera frames, {n_det} detections, "
           f"{len(adsb_tracks(detections, site.frame))} ADS-B aircraft")
@@ -153,9 +171,11 @@ def main(argv=None):
         p.add_argument("recording", help=".jsonl or .jsonl.gz with ADS-B (and camera) messages")
         p.add_argument("--site", help="site config (default config/site.json)")
         p.add_argument("--out", help="where to write the result")
+        if name == "calibrate-camera":
+            p.add_argument("--camera", help="which camera (sensor id) when there is more than one")
     args = ap.parse_args(argv)
     if args.cmd == "calibrate-camera":
-        calibrate_camera(args.recording, args.site, args.out or CALIBRATION_PATH)
+        calibrate_camera(args.recording, args.site, args.out, args.camera)
     else:
         fit_rssi(args.recording, args.site, args.out or RSSI_MODEL_PATH)
 

@@ -12,12 +12,15 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
 ## Architecture
 - Sensor nodes publish detections to MQTT (Mosquitto on the laptop).
   - nodes/adsb: Pi Zero 2 W + FlightAware Pro Stick Plus running readsb
-  - nodes/camera: Pi Zero 2 W + Raspberry Pi AI Camera (IMX500), on-sensor detection
+  - nodes/camera: Pi Zero 2 W + Raspberry Pi AI Camera (IMX500), on-sensor detection,
+    plus motion.py (sky motion detection: small moving dots, label "motion", numpy only)
   - nodes/remoteid: ESP32-S3 scanning drone Remote ID (BLE + WiFi)
 - server/ingest: adsb_feed.py (free public feed, until the Pis arrive), to_db.py
   (MQTT to TimescaleDB, schema.sql), sample.py (scrub a recording before publishing)
 - server/fusion: tracker.py (numpy Kalman filter per track + Hungarian assignment with
-  gating, replay_metrics for ID switches) and threat.py (explainable 0-100 score)
+  gating, replay_metrics for ID switches), threat.py (explainable 0-100 score) and
+  triangulate.py (two calibrated cameras' lines of sight -> a position for no-ID objects;
+  the first camera in site.json is the trust camera, others only find and triangulate)
 - server/pipeline.py ties tracker + trust + threat together; server/run.py starts it with
   the web map from `--source sim|replay|live`; server/sources.py feeds it
 - server/trust: camera self-calibration and per-track trust score (see
@@ -27,7 +30,8 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
   fit-rssi from a recording). Run `python -m pytest` and
   `python -m server.trust.evaluate` after changing any of it.
 - nodes/remoteid: firmware/ (ESP32 passive listener, prints raw Remote ID bytes as JSON
-  lines over USB), odid.py (ASTM F3411 decoder), bridge.py (serial to MQTT). The sim adds
+  lines over USB, and "wifi_drone" lines for beacons from a drone's own Wi-Fi network),
+  odid.py (ASTM F3411 decoder), bridge.py (serial to MQTT). The sim adds
   four drones (server/trust/sim_drones.py), one of them a fake broadcast.
 - server/trust/real_eval.py: false alerts per 100 track-hours on a real recording
   (docs/results/real-traffic.md). server/bench_test.py: live PASS/FAIL per sensor;
@@ -51,12 +55,16 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
 ## Message rules
 - Topics: tessera/detections/<sensor_type>, tessera/tracks, tessera/alerts
 - Every detection is JSON with: sensor_id, sensor_type, ts (UTC, epoch ms), kind
-  ("position" or "bearings"), plus optional id_hint (ICAO hex or Remote ID) and
-  confidence (0-1)
+  ("position", "bearings" or "presence"), plus optional id_hint (ICAO hex or Remote ID)
+  and confidence (0-1)
 - kind "position": lat, lon, alt_m (meters above the WGS84 ellipsoid)
 - kind "bearings": one message per camera frame, sent even when empty (an empty frame
   is evidence too): width, height, and detections, a list of {u_px, v_px, bearing_deg,
   elevation_deg, confidence, label}. Pixels are the box center in that width x height.
+  Label "motion" is a moving dot from sky motion detection rather than a detector box.
+- kind "presence" (Remote ID scanner only): a drone's own Wi-Fi network was heard, which
+  says it's near but not where. id_hint "wifi-<address>", make (which rule matched), and
+  rssi_dbm. No lat/lon/alt, and never the network name.
 - Public-feed detections use sensor_id "net-<provider>" and carry no rssi_dbfs (it's
   someone else's receiver)
 - ADS-B detections also carry, when readsb reports them: rssi_dbfs, alt_baro_m,

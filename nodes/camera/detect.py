@@ -19,13 +19,22 @@ one message per processed frame on tessera/detections/camera:
 A frame with no detections is still published, with "detections": []. That is evidence
 too: the camera looked in that direction and saw nothing.
 
+Sky motion detection (motion.py, on unless the config turns it off) adds dots that move
+steadily against the sky, labelled "motion": small drones and distant aircraft that are
+too few pixels for the detector. Each frame it reads a small grey 320 x 240 copy of the
+picture into memory, compares it with the last ones and keeps only the centres of the
+moving dots. A dot inside one of the detector's boxes is left out, so nothing is
+counted twice.
+
 Privacy rules (from the project):
-  - Images are never saved or transmitted. We only ever ask Picamera2 for metadata
-    (the detection results), never for pixels. The frame buffers are reused and
-    overwritten by the next frame.
+  - Images are never saved or transmitted. Without motion detection we only ask
+    Picamera2 for metadata (the detection results). With it, the small grey frame is
+    read into memory, compared and overwritten by the next one; only dot centres leave
+    the function. Everything below a few degrees of elevation (where people, buildings
+    and windows are) is masked out before any comparison, and big blobs are ignored.
   - Only labels on the allowlist are published (default airplane, bird, kite: small
-    drones are often classified as one of these). "person" is always dropped, even if
-    someone adds it to the allowlist.
+    drones are often classified as one of these, plus motion). "person" is always
+    dropped, even if someone adds it to the allowlist.
   - No microphone is used.
 
 The hardware part (class ImxDetector) imports picamera2 only when it is created, so this
@@ -53,6 +62,9 @@ DEFAULT_CONFIG = Path(__file__).with_name("camera.example.json")
 DEFAULT_MODEL = "/usr/share/imx500-models/imx500_network_ssd_mobilenetv2_fpnlite_320x320_pp.rpk"
 
 DEFAULT_LABELS = ("airplane", "bird", "kite")
+MOTION_LABEL = "motion"         # a dot found by sky motion detection (motion.py)
+MOTION_CONFIDENCE = 0.5
+SMALL_SIZE = (320, 240)         # the grey frame motion detection looks at (4:3, like main)
 NEVER_PUBLISH = {"person"}  # privacy: dropped even if it is put on the allowlist
 DEFAULT_MIN_CONFIDENCE = 0.4
 DEFAULT_MAX_FPS = 2.0
@@ -167,6 +179,28 @@ def epoch_ms_from_sensor_timestamp(sensor_ns: int, now_epoch_s: float, now_boot_
     return int(round((now_epoch_s - age_s) * 1000))
 
 
+def motion_detections(dots: list[dict], model_detections: list[dict], small_size, width: int,
+                      height: int, margin_px: float = 6.0) -> list[dict]:
+    """Moving dots (small-frame pixels, from SkyMotion.update) -> detections in the
+    detector's format. A dot inside one of the detector's boxes (plus a few pixels) is
+    the same object, so it's dropped rather than counted twice."""
+    from nodes.camera.motion import to_main_pixels
+
+    sw, sh = small_size
+    out = []
+    for dot in dots:
+        u, v = to_main_pixels(dot["u"], dot["v"], sw, sh, width, height)
+        inside = any(b["box"][0] - margin_px <= u <= b["box"][0] + b["box"][2] + margin_px and
+                     b["box"][1] - margin_px <= v <= b["box"][1] + b["box"][3] + margin_px
+                     for b in model_detections)
+        if inside:
+            continue
+        side = max(width / sw, np.sqrt(dot["area"]) * width / sw)  # a box around the dot
+        out.append({"label": MOTION_LABEL, "confidence": MOTION_CONFIDENCE,
+                    "box": (u - side / 2, v - side / 2, side, side)})
+    return out
+
+
 # ---- the hardware part ---------------------------------------------------------------
 
 class ImxDetector:
@@ -186,7 +220,7 @@ class ImxDetector:
     """
 
     def __init__(self, model_path: str, width: int, height: int,
-                 min_score: float = 0.0, buffer_count: int = 12):
+                 min_score: float = 0.0, buffer_count: int = 12, small_size=None):
         # Imported here, not at the top, so a laptop without picamera2 can still import
         # this file and run the tests.
         from picamera2 import Picamera2
@@ -220,9 +254,13 @@ class ImxDetector:
 
         # 2. Open the camera. We ask for a main stream of width x height so box pixels
         # land in the same frame as our camera model. We never read its pixels.
+        # With motion detection on, a second, small "lores" stream: grey levels (the Y
+        # plane of YUV420) of the whole picture at 320 x 240, for SkyMotion.
         self.picam2 = Picamera2(self.imx500.camera_num)
+        self.small_size = tuple(small_size) if small_size else None
+        extra = {"lores": {"size": self.small_size, "format": "YUV420"}} if self.small_size else {}
         config = self.picam2.create_preview_configuration(
-            main={"size": (int(width), int(height))},
+            main={"size": (int(width), int(height))}, **extra,
             controls={"FrameRate": intrinsics.inference_rate},
             buffer_count=buffer_count,
         )
@@ -234,11 +272,23 @@ class ImxDetector:
         # Picamera2 may adjust the size slightly; report what we really got.
         self.width, self.height = self.picam2.camera_configuration()["main"]["size"]
 
-    def read(self) -> tuple[int, list[dict] | None]:
-        """Wait for the next frame. Returns (ts_ms, detections), or (ts_ms, None) if that
-        frame carried no network output (for example while the network is loading)."""
-        # 3. Metadata only: the detection results, never the picture.
-        metadata = self.picam2.capture_metadata()
+    def read(self) -> tuple[int, list[dict] | None, np.ndarray | None]:
+        """Wait for the next frame. Returns (ts_ms, detections, grey), where detections
+        is None if that frame carried no network output (for example while the network
+        is loading), and grey is the small grey frame, or None without motion detection."""
+        grey = None
+        if self.small_size:
+            # One request gives the metadata and the small frame of the same moment.
+            request = self.picam2.capture_request()
+            try:
+                metadata = request.get_metadata()
+                sw, sh = self.small_size
+                grey = request.make_array("lores")[:sh, :sw].copy()  # Y plane only
+            finally:
+                request.release()  # hand the buffer back; the next frame overwrites it
+        else:
+            # 3. Metadata only: the detection results, never the picture.
+            metadata = self.picam2.capture_metadata()
         sensor_ns = metadata.get("SensorTimestamp")
         if sensor_ns is not None:
             ts_ms = epoch_ms_from_sensor_timestamp(
@@ -248,7 +298,7 @@ class ImxDetector:
 
         outputs = self.imx500.get_outputs(metadata, add_batch=True)
         if outputs is None:
-            return ts_ms, None
+            return ts_ms, None, grey
         boxes, scores, classes = outputs[0][0], outputs[1][0], outputs[2][0]
         if self.intrinsics.bbox_normalization:
             _, input_h = self.imx500.get_input_size()
@@ -266,7 +316,7 @@ class ImxDetector:
             x, y, w, h = self.imx500.convert_inference_coords(box, metadata, self.picam2)
             detections.append({"label": label, "confidence": float(score),
                                "box": (float(x), float(y), float(w), float(h))})
-        return ts_ms, detections
+        return ts_ms, detections, grey
 
     def close(self):
         self.picam2.stop()
@@ -303,6 +353,16 @@ def main(argv=None):
     min_confidence = float(cfg.get("min_confidence", DEFAULT_MIN_CONFIDENCE))
     max_fps = float(cfg.get("max_fps", DEFAULT_MAX_FPS))
     model_path = args.model or cfg.get("model", DEFAULT_MODEL)
+    motion_cfg = cfg.get("motion", {})
+    sky_motion = None
+    if motion_cfg.get("enabled", True):
+        from nodes.camera.motion import MotionConfig, SkyMotion, sky_mask_for
+        mask = sky_mask_for(camera, *SMALL_SIZE, motion_cfg.get("min_elevation_deg", 4.0))
+        tuning = {k: v for k, v in motion_cfg.items() if k in MotionConfig.__dataclass_fields__}
+        sky_motion = SkyMotion(mask, MotionConfig(**tuning))
+        labels = [*labels, MOTION_LABEL]
+        print(f"{sensor_id}: sky motion detection on, {mask.mean():.0%} of the picture is sky "
+              f"above {motion_cfg.get('min_elevation_deg', 4.0)}°", flush=True)
     print(f"{sensor_id}: {camera.describe()}, labels {labels}, "
           f"min confidence {min_confidence}, at most {max_fps:g} frames/s", flush=True)
 
@@ -315,7 +375,8 @@ def main(argv=None):
     try:
         if not args.no_mqtt:
             client = connect_with_retry(f"tessera-{sensor_id}")
-        detector = ImxDetector(model_path, camera.width, camera.height, min_score=min_confidence)
+        detector = ImxDetector(model_path, camera.width, camera.height, min_score=min_confidence,
+                               small_size=SMALL_SIZE if sky_motion else None)
         if (detector.width, detector.height) != (camera.width, camera.height):
             raise SystemExit(f"camera gave {detector.width}x{detector.height}, config says "
                              f"{camera.width}x{camera.height}; use a size the camera supports")
@@ -325,10 +386,16 @@ def main(argv=None):
             wait = last_sent + min_gap_s - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
-            ts_ms, detections = detector.read()
+            ts_ms, detections, grey = detector.read()
             if detections is None:
                 continue  # no network output on this frame: we can't say what was seen
             last_sent = time.monotonic()
+            if sky_motion is not None and grey is not None:
+                dots = sky_motion.update(grey)
+                del grey  # nothing keeps the picture
+                kept = [d for d in detections if d["confidence"] >= min_confidence]
+                detections = detections + motion_detections(dots, kept, SMALL_SIZE,
+                                                            camera.width, camera.height)
             msg = frame_message(detections, camera, sensor_id, ts_ms, camera.width,
                                 camera.height, labels=labels, min_confidence=min_confidence)
             if client is not None:

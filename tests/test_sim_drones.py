@@ -11,10 +11,12 @@ def test_drones_reach_the_pipeline_as_remote_id_detections():
     sim = simulate(0, SimConfig(n_genuine=2, n_fov_crossers=0, spoofs=False))
     before = sum(len(f.detections_uv) for f in sim.frames)
     dets, key = add_drones(sim, load_site(), start_ms=0)
-    ids = {d["id_hint"] for d in dets}
-    assert ids == {"TSRDB7Q4K2M9", "TSRDF2W8N5C3", "TSRDX0P1L6H4"}  # the dark drone sends nothing
+    ids = {d["id_hint"] for d in dets if d["kind"] == "position"}
+    assert ids == {"TSRDB7Q4K2M9", "TSRDF2W8N5C3", "TSRDX0P1L6H4"}  # the dark drone sends no Remote ID
+    wifi = [d for d in dets if d["kind"] == "presence"]               # only its own Wi-Fi network
+    assert wifi and {d["make"] for d in wifi} == {"Toy FPV drone"} and all("lat" not in d for d in wifi)
     assert set(key) == {"TSRDX0P1L6H4"}
-    assert all(d["sensor_type"] == "remoteid" and d["kind"] == "position" for d in dets)
+    assert all(d["sensor_type"] == "remoteid" and d["kind"] in ("position", "presence") for d in dets)
     assert all(0 <= d["ts"] <= 1800 * 1000 for d in dets)
     # the survey and dark drones fly in the camera's view, so it sees them
     assert sum(len(f.detections_uv) for f in sim.frames) > before + 200

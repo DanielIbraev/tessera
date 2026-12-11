@@ -123,3 +123,54 @@ def test_reserved_accuracy_and_vertical_speed_limits():
     struct.pack_into("<b", msg, 4, 125)        # 62.5 m/s is past the 62 m/s maximum
     loc = odid.decode_message(bytes(msg))[0]
     assert loc["h_acc"] is None and loc["vs_mps"] is None
+
+
+# ---- drone Wi-Fi (kind "presence") ------------------------------------------------------
+
+def test_drone_wifi_lines_become_presence_detections_at_most_every_5_s():
+    from server.bench_test import check_detection
+
+    b = RemoteIdBridge("rid-1")
+    line = json.dumps({"src": "wifi_drone", "mac": "60:60:1F:AA:BB:CC", "rssi": -71, "ch": 1,
+                       "match": "DJI Tello"})
+    first = b.handle_line(line, 1_800_000_000_000)
+    assert len(first) == 1
+    det = first[0]
+    assert det["kind"] == "presence" and det["id_hint"] == "wifi-60:60:1f:aa:bb:cc"
+    assert det["make"] == "DJI Tello" and det["rssi_dbm"] == -71
+    assert "lat" not in det and "ssid" not in det
+    assert check_detection(det, now_ms=det["ts"]) == []
+    assert b.handle_line(line, 1_800_000_002_000) == []          # too soon
+    assert len(b.handle_line(line, 1_800_000_006_000)) == 1
+    assert b.handle_line('{"src":"wifi_drone","mac":"bad"}', 1_800_000_007_000) == []
+
+
+def test_presence_rules():
+    from server.bench_test import check_detection
+
+    ok = {"sensor_id": "rid-1", "sensor_type": "remoteid", "kind": "presence",
+          "ts": 1_800_000_000_000, "id_hint": "wifi-60:60:1f:aa:bb:cc", "make": "DJI"}
+    assert check_detection(ok, now_ms=ok["ts"]) == []
+    assert check_detection({**ok, "lat": 42.1}, now_ms=ok["ts"])
+    assert check_detection({**ok, "sensor_type": "camera"}, now_ms=ok["ts"])
+
+
+def test_pipeline_alerts_once_for_a_drone_wifi_and_lists_it():
+    from server.common.site import Site
+    from server.pipeline import Pipeline
+
+    p = Pipeline(Site(origin=(42.10, -72.56, 60.0), sensors=[], geofences=[]))
+    det = {"sensor_id": "rid-1", "sensor_type": "remoteid", "kind": "presence",
+           "ts": 1_800_000_000_000, "id_hint": "wifi-60:60:1f:aa:bb:cc", "make": "DJI Tello",
+           "rssi_dbm": -70}
+    for k in range(4):
+        p.ingest({**det, "ts": det["ts"] + k * 5000})
+        p.tick()
+    snap = p.snapshot()
+    alerts = [a for a in snap["alerts"] if "Drone Wi-Fi" in a["message"]]
+    assert len(alerts) == 1 and alerts[0]["sensor_id"] == "rid-1" and alerts[0]["track_id"] is None
+    assert "DJI Tello" in alerts[0]["message"]
+    assert [d["make"] for d in snap["drone_wifi"]] == ["DJI Tello"]
+    assert snap["tracks"] == []
+    p.tick(det["ts"] / 1000 + 700)                              # quiet for over 10 minutes
+    assert p.snapshot()["drone_wifi"] == []

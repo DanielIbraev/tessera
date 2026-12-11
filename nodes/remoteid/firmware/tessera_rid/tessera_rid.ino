@@ -17,6 +17,16 @@
   line. It does NOT decode them. Decoding happens in Python on the host
   (nodes/remoteid/odid.py), where it is easy to test.
 
+  Drone Wi-Fi. Many drones, toy ones especially and most under 250 g (which don't
+  have to send Remote ID), are flown from a phone over the drone's own Wi-Fi
+  network, and that network announces itself in beacon frames like any router.
+  A beacon whose network name starts the way a drone maker names them (TELLO-,
+  Spark-, ANAFI-, WIFI-UFO...) or whose sender address belongs to a drone maker
+  (DJI, Parrot) is reported as {"src":"wifi_drone", ..., "match":"<which rule>"}.
+  Only the drone's own address and which rule matched are printed: never the
+  network name, never anything from phones or other devices, never the content
+  of any traffic (the filter only lets beacons through, which carry none).
+
   Everything else the radio hears (phones, laptops, Wi-Fi networks) is checked
   and dropped inside the radio callback. It is never stored and never printed.
 
@@ -36,6 +46,7 @@
   -----------------------------------------------------------------------
     {"hello":"tessera-rid","fw":"0.1"}                            once, at boot
     {"src":"ble","mac":"60:60:1f:aa:bb:cc","rssi":-67,"ch":0,"hex":"0d01..."}
+    {"src":"wifi_drone","mac":"60:60:1f:aa:bb:cc","rssi":-71,"ch":1,"match":"DJI Tello"}
     {"stats":{"ble":12,"wifi":3,"uptime_s":10}}                   every 10 s
 
     src    "ble" or "wifi"
@@ -51,6 +62,7 @@
 */
 
 #include <ctype.h>             // tolower()
+#include <string.h>            // strlen(), strcmp()
 #include <sdkconfig.h>         // CONFIG_* options the core was built with
 #include <soc/soc_caps.h>      // SOC_* facts about the chip, e.g. "has Bluetooth 5"
 #include <esp_err.h>           // esp_err_t, esp_err_to_name()
@@ -66,15 +78,16 @@
 // Settings
 // ============================================================================
 
-#define FW_VERSION "0.1"
+#define FW_VERSION "0.2"
 
 const uint32_t SERIAL_BAUD    = 115200;
 const uint32_t STATS_EVERY_MS = 10000;   // how often to print the stats line
 
 // Wi-Fi channels to listen on. Remote ID Wi-Fi beacons are usually on channel 6,
-// so by default the scanner just stays there. To hop, list more channels, for
-// example {1, 6, 11}. Channels 1 to 11 work with the chip's default settings.
-const uint8_t  WIFI_CHANNELS[] = {6};
+// so the scanner spends half its time there; drone Wi-Fi networks pick their own
+// channel, usually 1, 6 or 11, so it also visits 1 and 11. To stay on channel 6
+// only (best for Remote ID), use {6}. Channels 1 to 11 work with the default settings.
+const uint8_t  WIFI_CHANNELS[] = {6, 1, 6, 11};
 const uint32_t WIFI_HOP_MS     = 300;    // time on each channel when hopping
 
 // Bluetooth 5 "long range" adverts.
@@ -138,7 +151,39 @@ const size_t RID_MAX_BYTES = 255 - 3;
 // The queue between the radio callbacks and loop()
 // ============================================================================
 
-enum Source : uint8_t { SRC_BLE, SRC_WIFI };
+enum Source : uint8_t { SRC_BLE, SRC_WIFI, SRC_DRONE_WIFI };
+
+// How a drone's own Wi-Fi network gives itself away: the start of its network
+// name (as the maker sets it out of the box), or the first half of its address
+// (the "OUI", which the IEEE gives each manufacturer). Case doesn't matter.
+struct DroneSign { const char *prefix; uint8_t oui[3]; const char *label; };
+const DroneSign DRONE_SIGNS[] = {
+  {"TELLO-",        {0, 0, 0}, "DJI Tello"},
+  {"Spark-",        {0, 0, 0}, "DJI Spark"},
+  {"Mavic",         {0, 0, 0}, "DJI Mavic (Wi-Fi mode)"},
+  {"Bebop",         {0, 0, 0}, "Parrot Bebop"},
+  {"ANAFI-",        {0, 0, 0}, "Parrot Anafi"},
+  {"Disco-",        {0, 0, 0}, "Parrot Disco"},
+  {"WIFI-UFO",      {0, 0, 0}, "Toy FPV drone"},
+  {"WiFi_UFO",      {0, 0, 0}, "Toy FPV drone"},
+  {"FPV_WIFI",      {0, 0, 0}, "Toy FPV drone"},
+  {"JJRC",          {0, 0, 0}, "JJRC"},
+  {"Holy Stone",    {0, 0, 0}, "Holy Stone"},
+  {"HolyStone",     {0, 0, 0}, "Holy Stone"},
+  {"Potensic",      {0, 0, 0}, "Potensic"},
+  {"SNAPTAIN",      {0, 0, 0}, "Snaptain"},
+  {"Eachine",       {0, 0, 0}, "Eachine"},
+  {"SYMA",          {0, 0, 0}, "Syma"},
+  {"HUBSAN",        {0, 0, 0}, "Hubsan"},
+  {nullptr, {0x60, 0x60, 0x1F}, "DJI"},
+  {nullptr, {0x34, 0xD2, 0x62}, "DJI"},
+  {nullptr, {0x48, 0x1C, 0xB9}, "DJI"},
+  {nullptr, {0x90, 0x03, 0xB7}, "Parrot"},
+  {nullptr, {0xA0, 0x14, 0x3D}, "Parrot"},
+  {nullptr, {0x00, 0x12, 0x1C}, "Parrot"},
+  {nullptr, {0x00, 0x26, 0x7E}, "Parrot"},
+};
+const size_t DRONE_SIGN_COUNT = sizeof(DRONE_SIGNS) / sizeof(DRONE_SIGNS[0]);
 
 // One received Remote ID payload, waiting to be printed.
 struct Frame {
@@ -256,6 +301,39 @@ static bool findWifiRid(const uint8_t *frame, int frameLen,
 }
 
 // ============================================================================
+// Wi-Fi: is this beacon a drone's own network? Returns the index of the rule in
+// DRONE_SIGNS that matched, or -1. Network-name rules are checked first, so a
+// DJI Tello is reported as a Tello and not just "DJI".
+static int matchDroneBeacon(const uint8_t *frame, int frameLen) {
+  const int HEADER_BYTES = 24, FIXED_BYTES = 12;
+  if (frameLen < HEADER_BYTES + FIXED_BYTES || frame[0] != 0x80) return -1;  // beacons only
+  const uint8_t *ssid = nullptr;
+  uint8_t ssidLen = 0;
+  int i = HEADER_BYTES + FIXED_BYTES;
+  while (i + 2 <= frameLen) {               // the network name is the IE with id 0
+    uint8_t ieLen = frame[i + 1];
+    if (i + 2 + ieLen > frameLen) break;
+    if (frame[i] == 0) { ssid = &frame[i + 2]; ssidLen = ieLen; break; }
+    i += 2 + ieLen;
+  }
+  for (size_t k = 0; k < DRONE_SIGN_COUNT; k++) {
+    const char *p = DRONE_SIGNS[k].prefix;
+    if (p == nullptr || ssid == nullptr) continue;
+    size_t n = strlen(p);
+    if (n > ssidLen) continue;
+    bool same = true;
+    for (size_t j = 0; j < n && same; j++) same = tolower(ssid[j]) == tolower((unsigned char)p[j]);
+    if (same) return (int)k;
+  }
+  const uint8_t *addr = &frame[10];          // the transmitter, i.e. the drone
+  for (size_t k = 0; k < DRONE_SIGN_COUNT; k++) {
+    const uint8_t *o = DRONE_SIGNS[k].oui;
+    if (DRONE_SIGNS[k].prefix == nullptr && addr[0] == o[0] && addr[1] == o[1] && addr[2] == o[2]) return (int)k;
+  }
+  return -1;
+}
+
+// ============================================================================
 // Wi-Fi: promiscuous (listen-only) receive
 // ============================================================================
 
@@ -271,11 +349,17 @@ static void onWifiPacket(void *buf, wifi_promiscuous_pkt_type_t type) {
 
   const uint8_t *payload;
   size_t len;
-  if (!findWifiRid(frame, frameLen, &payload, &len)) return;  // not Remote ID: dropped
-
   char mac[18];
-  macToText(&frame[10], mac);                        // bytes 10-15 = addr2, the transmitter
-  queueFrame(SRC_WIFI, mac, pkt->rx_ctrl.rssi, pkt->rx_ctrl.channel, payload, len);
+  if (findWifiRid(frame, frameLen, &payload, &len)) {
+    macToText(&frame[10], mac);                      // bytes 10-15 = addr2, the transmitter
+    queueFrame(SRC_WIFI, mac, pkt->rx_ctrl.rssi, pkt->rx_ctrl.channel, payload, len);
+    return;
+  }
+  int sign = matchDroneBeacon(frame, frameLen);
+  if (sign < 0) return;                              // not a drone: dropped
+  uint8_t which = (uint8_t)sign;                     // only the rule's number goes on the queue
+  macToText(&frame[10], mac);
+  queueFrame(SRC_DRONE_WIFI, mac, pkt->rx_ctrl.rssi, pkt->rx_ctrl.channel, &which, 1);
 }
 
 // Start Wi-Fi in listen-only mode. Same start-up as Espressif's own
@@ -400,8 +484,37 @@ static void startBleScan() {
 // Printing (only ever called from loop())
 // ============================================================================
 
+// A drone's network beacons about ten times a second; one line a second per drone
+// is plenty. Remembers the last few drones it printed.
+static bool droneSeenRecently(const char *mac) {
+  static char macs[8][18];
+  static uint32_t when[8];
+  static uint8_t next = 0;
+  uint32_t now = millis();
+  for (int k = 0; k < 8; k++) {
+    if (strcmp(macs[k], mac) == 0) {
+      if (now - when[k] < 1000) return true;
+      when[k] = now;
+      return false;
+    }
+  }
+  snprintf(macs[next], sizeof(macs[next]), "%s", mac);
+  when[next] = now;
+  next = (next + 1) % 8;
+  return false;
+}
+
+static uint32_t droneCount = 0;
+
 static void printFrame(const Frame &f) {
   static const char HEX_DIGITS[] = "0123456789abcdef";
+  if (f.src == SRC_DRONE_WIFI) {
+    if (f.len != 1 || f.data[0] >= DRONE_SIGN_COUNT || droneSeenRecently(f.mac)) return;
+    Serial.printf("{\"src\":\"wifi_drone\",\"mac\":\"%s\",\"rssi\":%d,\"ch\":%u,\"match\":\"%s\"}\n",
+                  f.mac, (int)f.rssi, (unsigned)f.ch, DRONE_SIGNS[f.data[0]].label);
+    droneCount++;
+    return;
+  }
   // Longest line: about 70 characters of fields + 2 hex digits per byte + 3.
   static char line[96 + 2 * RID_MAX_BYTES];
 
@@ -430,8 +543,8 @@ static void printStatsIfDue() {
   // esp_timer_get_time() counts microseconds in 64 bits, so unlike millis() it
   // does not wrap around after 49 days.
   unsigned long uptimeS = (unsigned long)(esp_timer_get_time() / 1000000);
-  Serial.printf("{\"stats\":{\"ble\":%lu,\"wifi\":%lu,\"uptime_s\":%lu}}\n",
-                (unsigned long)bleCount, (unsigned long)wifiCount, uptimeS);
+  Serial.printf("{\"stats\":{\"ble\":%lu,\"wifi\":%lu,\"wifi_drone\":%lu,\"uptime_s\":%lu}}\n",
+                (unsigned long)bleCount, (unsigned long)wifiCount, (unsigned long)droneCount, uptimeS);
 }
 
 // ============================================================================

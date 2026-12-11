@@ -28,7 +28,9 @@ const byId = (id) => document.getElementById(id);
 function decode(node, delayMs, durMs = 420) {
   const final = node.textContent;
   const t0 = performance.now() + delayMs;
+  const token = (node.decodeToken = {});  // a newer decode, or setText(), takes over
   const step = () => {
+    if (node.decodeToken !== token) return;
     const k = (performance.now() - t0) / durMs;
     if (k >= 1) { node.textContent = final; return; }
     if (k >= 0) {
@@ -73,12 +75,16 @@ function introFly() {
   if (!INTRO.on || INTRO.done) {
     endIntro(false);
     c.flyTo({ ...homeTarget(), duration: 0 });
+    afterIntro();  // endIntro may have run before the map existed (Esc during loading)
     return;
   }
   clearTimeout(INTRO.timer);
   if (!INTRO.hud) showIntroHud();
   INTRO.flying = true;
-  if (INTRO.engine) INTRO.engine.textContent = "LOADING MAP ENGINE ....  READY";
+  if (INTRO.engine) {
+    INTRO.engine.decodeToken = null;  // stop its decode so it can't write the old text back
+    INTRO.engine.textContent = "LOADING MAP ENGINE ....  READY";
+  }
   const sensors = (S.site.sensors || []).length;
   const types = new Set((S.site.sensors || []).map((s) => s.type)).size;
   addLine(`LINKING SENSOR GRID ....  ${sensors} NODE${sensors === 1 ? "" : "S"}, ${types} TYPE${types === 1 ? "" : "S"}`, 0);

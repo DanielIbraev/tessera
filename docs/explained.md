@@ -94,8 +94,45 @@ with its neighbors and makes no sense for a drone at 60 m.
 
 The simulator flies four drones: a survey drone mowing the lawn over the fields (Bluetooth,
 real), a fixed-wing passing a kilometer east (Wi-Fi, real), a dark drone with no Remote ID
-that only the camera sees, and a fake broadcast with no drone behind it. The fake one is
-flagged about 19 seconds after it appears.
+that only the camera and its own Wi-Fi give away, and a fake broadcast with no drone behind
+it. The fake one is flagged about 19 seconds after it appears.
+
+## Drones that don't broadcast
+
+Drones under 250 g flown for fun don't have to send Remote ID, and those are exactly the
+small ones. Three things catch them anyway, all on the hardware Tessera already has, and
+all receive-only.
+
+**Drone Wi-Fi.** Many small and toy drones are flown from a phone over the drone's own
+Wi-Fi network, and that network announces itself several times a second like any home
+router. The ESP32 already listens to Wi-Fi for Remote ID, so it also checks each network
+announcement: does the name start the way a drone maker names them out of the box (TELLO-,
+Spark-, ANAFI-, WIFI-UFO and so on), or does the sender's address belong to a drone maker
+(DJI, Parrot)? If so, it reports which rule matched and the drone's address, never the
+network name and never anything from phones. Wi-Fi gives no position, only "within a few
+hundred meters", so the console draws a dashed ring around the scanner and logs an alert.
+It also hops between Wi-Fi channels 1, 6 and 11 now, spending half its time on channel 6,
+where Remote ID usually is.
+
+**Sky motion detection.** The camera's detector shrinks each frame to 320 x 320 pixels, so
+a small drone 100 m away is about one pixel to it, too small to recognise. But against plain
+sky, a dot that moves steadily stands out even at two or three pixels. The camera Pi now
+also compares a small grey copy of each frame with the last few: changed pixels that form a
+small blob, keep moving smoothly for three frames, and travel a few pixels become a
+"moving dot" sighting. Everything below 4 degrees of elevation is ignored (trees,
+buildings, people), and nothing is saved or sent except the dot's position. This pushes
+the range for small drones from tens of meters to a few hundred.
+
+**Two cameras.** One camera gives a direction, never a distance, so a dark drone is just
+a line on the map. With a second calibrated camera a few hundred meters away, the server
+finds where the two lines of sight cross and turns that into a real track with no ID,
+which then moves on the map like any other aircraft. A pair only counts if both cameras saw
+it within a second, the lines meet at a decent angle, and they pass within about 10 m of
+each other (`server/fusion/triangulate.py`).
+
+What Tessera won't do: radar has to transmit, and the project only listens. Decoding a
+drone's control link (such as DJI's own "DroneID") would need a wideband radio Tessera
+doesn't have, and it carries the pilot's position, which the project never collects.
 
 ## What you see on screen
 

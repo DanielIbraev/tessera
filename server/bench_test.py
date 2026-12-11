@@ -151,8 +151,11 @@ def _check_common(msg: dict, problems: list, now_ms: int | None) -> None:
     kind = msg.get("kind")
     if "kind" not in msg:
         problems.append("missing kind")
-    elif kind not in ("position", "bearings"):
-        problems.append(f"kind should be 'position' or 'bearings', got {kind!r}")
+    elif kind not in ("position", "bearings", "presence"):
+        problems.append(f"kind should be 'position', 'bearings' or 'presence', got {kind!r}")
+    elif kind == "presence":
+        if sensor_type != "remoteid":
+            problems.append(f"only the Remote ID scanner sends kind 'presence', not {sensor_type!r}")
     elif sensor_type in SENSOR_KINDS and kind != SENSOR_KINDS[sensor_type]:
         problems.append(f"a {sensor_type} sensor should send kind "
                         f"{SENSOR_KINDS[sensor_type]!r}, got {kind!r}")
@@ -251,7 +254,17 @@ def _check_adsb(msg: dict, problems: list) -> None:
 
 
 def _check_remoteid(msg: dict, problems: list) -> None:
-    """Remote ID: a drone's own broadcast of where it is."""
+    """Remote ID: a drone's own broadcast of where it is. Or kind "presence": a drone's
+    own Wi-Fi network was heard, which says it's near but not where."""
+    if msg.get("kind") == "presence":
+        if not str(msg.get("id_hint", "")).startswith("wifi-"):
+            problems.append("a presence message needs id_hint 'wifi-<address>'")
+        _text(msg, "make", problems, required=True)
+        for key in ("lat", "lon", "alt_m"):
+            if key in msg:
+                problems.append(f"a presence message has no position, but it has {key}")
+        _number(msg, "rssi_dbm", problems, -120, 0)
+        return
     if "id_hint" not in msg:  # its type was already checked with the common fields
         problems.append("missing id_hint (the drone's serial number or session ID)")
     for key, (lo, hi, whole) in REMOTEID_FIELDS.items():

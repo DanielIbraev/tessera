@@ -62,7 +62,8 @@ const UNITS = {
 };
 
 const S = {
-  viewer: null, cfg: null, site: null, cameraSensor: null, groundHeight: 0,
+  viewer: null, cfg: null, site: null, cameraSensor: null, cameras: {}, groundHeight: 0, wifiEnts: [],
+  everHidden: new Set(),  // tracks masked out since privacy mode went on (their alerts stay hidden)
   snap: null, wall: 0, clockRate: 1, playback: null,
   tracks: new Map(),      // id -> map record {data, entity, mark, trail, leader, drop, ...}
   rays: [], ringEnts: [], zoneEnts: [], coverageEnts: [],
@@ -288,7 +289,11 @@ function setupCamera() {
 // Zoom by a share of the current height, toward the middle of the screen.
 function zoomStep(dir) {
   const v = S.viewer, c = v.camera;
-  stopFollow();
+  if (S.follow) {
+    stopFollow();
+    renderInspector();  // drop the "Unfollow" button and the "Following" note now
+    renderNote();
+  }
   if (is2D()) {
     const h = c.positionCartographic.height;
     const next = Math.min(EYE_MAX_M, Math.max(EYE_MIN_M * 10, h * (dir > 0 ? 0.35 : 2.8)));
@@ -400,7 +405,7 @@ function bindControls() {
   list.addEventListener("mouseleave", () => setHover(null));
   $("event-list").addEventListener("click", (e) => {
     const row = e.target.closest(".evt.go");
-    if (row) openEvent(row.dataset.kind, row.dataset.track);
+    if (row) openEvent(row.dataset.kind, row.dataset.track, row.dataset.sensor);
   });
   $("tl").addEventListener("mouseleave", () => { $("tip").hidden = true; S.tlMouse = null; moveTimelineCross(-1); });
   $("tl").addEventListener("mousemove", (e) => {
@@ -559,9 +564,11 @@ function setSite(site) {
         distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 90000) },
     });
   }
-  const cam = (site.sensors || []).find((s) => s.type === "camera");
-  if (cam) {
-    S.cameraSensor = cam;
+  // every camera's field of view; the first camera is the one the trust layer uses
+  const cams = (site.sensors || []).filter((s) => s.type === "camera" && s.heading_deg != null);
+  S.cameraSensor = cams[0] || null;
+  S.cameras = Object.fromEntries(cams.map((c) => [c.id, c]));
+  for (const cam of cams) {
     const arc = [[cam.lon, cam.lat]];
     for (let b = cam.heading_deg - cam.hfov_deg / 2; b <= cam.heading_deg + cam.hfov_deg / 2 + 0.01; b += 2) {
       const [la, lo] = offsetLatLon(cam.lat, cam.lon, b, 9000);
@@ -657,25 +664,28 @@ async function applyBasemap() {
   const photo = !!(S.cfg.cesium_token && S.layers.photoreal) && !S.privacy && !S.flat;
   if (photo && !S.photoreal) {
     S.photoreal = "loading";
-    try {
-      // No geocoder is used at all, which Google's terms allow.
-      S.photoreal = v.scene.primitives.add(
-        await Cesium.createGooglePhotorealistic3DTileset({ onlyUsingWithGoogleGeocoder: true }));
-    } catch (e) {
-      console.warn("Photoreal 3D tiles failed to load (is the asset on your ion account?)", e);
-      S.photoreal = null;
-      S.layers.photoreal = false;
-      const box = document.querySelector('[data-layer="photoreal"]');
-      if (box) box.checked = false;
-      return applyBasemap();
-    }
-    return applyBasemap();  // the toggle may have changed while it loaded
+    (async () => {
+      try {
+        // No geocoder is used at all, which Google's terms allow.
+        S.photoreal = v.scene.primitives.add(
+          await Cesium.createGooglePhotorealistic3DTileset({ onlyUsingWithGoogleGeocoder: true }));
+      } catch (e) {
+        console.warn("Photoreal 3D tiles failed to load (is the asset on your ion account?)", e);
+        S.photoreal = null;
+        S.layers.photoreal = false;
+        const box = document.querySelector('[data-layer="photoreal"]');
+        if (box) box.checked = false;
+      }
+      applyBasemap();  // the toggles may have changed while it loaded
+    })();
   }
-  if (S.photoreal === "loading") return;
-  if (S.photoreal) S.photoreal.show = photo;
-  v.scene.globe.show = !photo;
+  // Until the photoreal tiles have arrived, the ordinary map stays up; privacy and 2D
+  // apply straight away either way.
+  const ready = S.photoreal && S.photoreal !== "loading";
+  if (ready) S.photoreal.show = photo;
+  v.scene.globe.show = !(photo && ready);
   for (let i = 0; i < v.imageryLayers.length; i++) v.imageryLayers.get(i).show = !S.privacy;
-  if (S.buildings && S.buildings !== "loading") S.buildings.show = !photo && !S.privacy && !S.flat;
+  if (S.buildings && S.buildings !== "loading") S.buildings.show = !(photo && ready) && !S.privacy && !S.flat;
 }
 
 // ---------- map overlays ----------
@@ -809,6 +819,7 @@ function drawReach(sensors) {
 // the picture can't be placed on a real map, and drops every aircraft inside the masks.
 function setPrivacy(on) {
   S.privacy = on;
+  if (!on) S.everHidden.clear();
   applyBasemap();
   $("privacy").setAttribute("aria-pressed", String(on));
   $("privacy-badge").hidden = !on;
@@ -819,7 +830,15 @@ function setPrivacy(on) {
   if (S.snap) drawRays(S.snap.bearings || []);
   renderAll();
 }
-const alertShown = (a) => !(S.privacy && a.track_id && S.tracks.has(a.track_id) && S.tracks.get(a.track_id).hidden);
+// In privacy mode an alert is hidden if its track was ever masked out, or is gone (we can
+// no longer tell where it was). Zone names are left out of the text, as on the map.
+const alertShown = (a) => !(S.privacy && a.track_id && (S.everHidden.has(a.track_id) || !S.tracks.has(a.track_id)));
+function alertText(a) {
+  if (!S.privacy) return a.message;
+  let text = a.message;
+  for (const g of S.site.geofences || []) text = text.split(g.name).join("a zone");
+  return text;
+}
 
 // Side view: altitude against range from the site for every track, with a line to where
 // each one will be in 60 s. Shows at a glance what is low, close and descending.
@@ -992,14 +1011,20 @@ function renderScope() {
       svg("stop", { offset: "1", "stop-color": "#0b1820" }))),
   svg("circle", { class: "disc", cx, cy, r: R, fill: "url(#scope-disc)" })];
   const inner = svg("g", { "clip-path": "url(#scope-clip)" });
-  const cam = S.cameraSensor;
-  if (cam && cam.heading_deg != null && S.layers.coverage) {
-    const [ox, oy] = xyLL(cam.lat, cam.lon);
-    const far = (b) => [ox + 2 * R * Math.sin(rad(b)), oy - 2 * R * Math.cos(rad(b))];
-    inner.append(svg("path", { class: "beam", fill: "url(#scope-beam)",
-      d: `${path([[ox, oy], far(cam.heading_deg - cam.hfov_deg / 2), far(cam.heading_deg + cam.hfov_deg / 2)])}Z` }));
+  if (S.layers.coverage) {
+    const from = (cam) => {
+      const [ox, oy] = xyLL(cam.lat, cam.lon);
+      return [ox, oy, (b) => [ox + 2 * R * Math.sin(rad(b)), oy - 2 * R * Math.cos(rad(b))]];
+    };
+    for (const cam of Object.values(S.cameras)) {
+      const [ox, oy, far] = from(cam);
+      inner.append(svg("path", { class: "beam", fill: "url(#scope-beam)",
+        d: `${path([[ox, oy], far(cam.heading_deg - cam.hfov_deg / 2), far(cam.heading_deg + cam.hfov_deg / 2)])}Z` }));
+    }
     for (const b of S.snap.bearings || []) {
-      if (b.track_id || b.bearing_deg == null) continue;
+      const cam = S.cameras[b.sensor_id] || S.cameraSensor;
+      if (!cam || b.track_id || b.bearing_deg == null) continue;
+      const [ox, oy, far] = from(cam);
       const [ex, ey] = far(b.bearing_deg);
       inner.append(svg("line", { class: "unk", x1: ox, y1: oy, x2: ex, y2: ey }));
     }
@@ -1397,6 +1422,7 @@ function onSnapshot(snap) {
   }
   drawRays(snap.bearings || []);
   drawReach(snap.sensors || []);
+  drawDroneWifi(snap.drone_wifi || []);
   const inZone = {};
   for (const t of snap.tracks) for (const z of t.zones || []) inZone[z] = (inZone[z] || 0) + 1;
   for (const z of S.zoneEnts) {
@@ -1471,6 +1497,7 @@ function restyle(rec) {
   rec.leader.polyline.material = color.withAlpha(sel ? 0.9 : 0.5);
   rec.drop.show = sel && !is2D();
   rec.hidden = maskedOut(t);
+  if (rec.hidden) S.everHidden.add(t.id);
   rec.entity.show = rec.mark.show = !rec.hidden;
   if (rec.hidden) rec.trail.show = rec.leader.show = rec.drop.show = false;
   updateBlock(rec);
@@ -1495,12 +1522,12 @@ function drawRays(bearings) {
   const v = S.viewer;
   for (const e of S.rays) v.entities.remove(e);
   S.rays = [];
-  const cam = S.cameraSensor;
-  if (!cam) return;
-  const origin = Cesium.Cartesian3.fromDegrees(cam.lon, cam.lat, cam.alt_m);
-  const frame = Cesium.Transforms.eastNorthUpToFixedFrame(origin);
   for (const b of bearings) {
-    if (b.bearing_deg == null) continue;
+    // each line starts at the camera that saw it (an unnamed frame: the first camera)
+    const cam = S.cameras[b.sensor_id] || S.cameraSensor;
+    if (!cam || b.bearing_deg == null) continue;
+    const origin = Cesium.Cartesian3.fromDegrees(cam.lon, cam.lat, cam.alt_m);
+    const frame = Cesium.Transforms.eastNorthUpToFixedFrame(origin);
     // A camera measures direction, not distance: a matched sighting ends at the aircraft
     // it was matched to, an unexplained one fades out along its bearing.
     const target = b.track_id && S.tracks.get(b.track_id);
@@ -1514,6 +1541,31 @@ function drawRays(bearings) {
       material: matched ? Cesium.Color.fromCssColorString(COLOR.sensor).withAlpha(0.45)
         : new Cesium.PolylineDashMaterialProperty({ color: Cesium.Color.fromCssColorString(COLOR.checking), dashLength: 10 }),
     } }));
+  }
+}
+
+// A drone's Wi-Fi heard by a scanner: a dashed amber ring around that scanner, since
+// Wi-Fi says a drone is within a few hundred meters but not where.
+function drawDroneWifi(list) {
+  const v = S.viewer;
+  for (const e of S.wifiEnts) v.entities.remove(e);
+  S.wifiEnts = [];
+  const bySensor = {};
+  for (const d of list) (bySensor[d.sensor_id] = bySensor[d.sensor_id] || []).push(d.make);
+  for (const [sid, makes] of Object.entries(bySensor)) {
+    const at = (S.site.sensors || []).find((x) => x.id === sid);
+    if (!at) continue;
+    const ring = [];
+    for (let b = 0; b <= 360; b += 6) ring.push(offsetLatLon(at.lat, at.lon, b, 300));
+    S.wifiEnts.push(v.entities.add({ polyline: { width: 1.5,
+      positions: Cesium.Cartesian3.fromDegreesArrayHeights(ring.flatMap(([la, lo]) => [lo, la, S.groundHeight])),
+      material: new Cesium.PolylineDashMaterialProperty({ color: Cesium.Color.fromCssColorString(COLOR.checking), dashLength: 12 }) } }),
+    v.entities.add({ position: Cesium.Cartesian3.fromDegrees(...offsetLatLon(at.lat, at.lon, 0, 300).reverse(), S.groundHeight),
+      label: { text: `DRONE WI-FI  ${[...new Set(makes)].join(", ").toUpperCase()}`, font: mapFont(10),
+        fillColor: Cesium.Color.fromCssColorString(COLOR.checking), showBackground: true,
+        backgroundColor: Cesium.Color.fromCssColorString(COLOR.bg).withAlpha(0.75),
+        verticalOrigin: Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 60000) } }));
   }
 }
 
@@ -1568,10 +1620,14 @@ function toggleFollow(id) {
 function stopFollow() {
   if (S.follow) { S.follow = false; S.viewer.trackedEntity = undefined; }
 }
-function openEvent(kind, trackId) {
+// An alert opens its track, or for something with no track (an unknown object, a drone's
+// Wi-Fi) the sensor that noticed it.
+function openEvent(kind, trackId, sensorId) {
   if (trackId && S.tracks.has(trackId)) select("track", trackId, { reveal: true });
-  else if (kind === "unidentified" && S.cameraSensor) select("sensor", S.cameraSensor.id);
+  else if (kind === "unidentified" && sensorById(sensorId)) select("sensor", sensorById(sensorId).id);
 }
+const sensorById = (id) => (S.site.sensors || []).find((s) => s.id === id)
+  || (id === undefined || id === null ? S.cameraSensor : null);
 
 async function maybeFetchHistory() {
   if (!S.sel || S.sel.kind !== "track") return;
@@ -1924,9 +1980,11 @@ function sensorInspector(s) {
     const cal = site.calibration || {};
     const frame = (S.snap.bearings || []).filter((b) => b.sensor_id === s.id);
     const matched = frame.filter((b) => b.track_id).length;
+    const dots = frame.filter((b) => b.label === "motion").length;
     out.push(section("Latest frame", null, kv([
       ["Objects seen", fmtNum(frame.length)], ["Matched", fmtNum(matched), "Lined up with an aircraft's broadcast position"],
-      ["Unidentified", fmtNum(frame.length - matched), "Seen by the camera, but no broadcast explains it"]])));
+      ["Unidentified", fmtNum(frame.length - matched), "Seen by the camera, but no broadcast explains it"],
+      ["Moving dots", fmtNum(dots), "Found by sky motion detection: too small for the object detector"]])));
     const sect = section("Calibration", site.calibrated ? "calibrated" : "not calibrated", kv([
       ["Aim heading", site.heading_deg != null ? `${fmtNum(site.heading_deg, 1)}°` : null],
       ["Tilt", site.tilt_deg != null ? `${fmtNum(site.tilt_deg, 1)}°` : null],
@@ -1935,10 +1993,20 @@ function sensorInspector(s) {
         "How far calibrated sightings land from ADS-B positions"],
       ["Pairs used", cal.n_inliers != null ? fmtNum(cal.n_inliers) : null, "Camera sightings matched to ADS-B aircraft"],
     ]));
-    if (!site.calibrated) sect.append(el("p", "note warn", "Uncalibrated, so the camera doesn't vote on trust. Record a day, then run python -m server.trust.cli calibrate-camera."));
+    const first = S.cameraSensor && S.cameraSensor.id === s.id;
+    if (!site.calibrated) sect.append(el("p", "note warn", first
+      ? "Uncalibrated, so the camera doesn't vote on trust. Record a day, then run python -m server.trust.cli calibrate-camera."
+      : `Uncalibrated, so it can't triangulate with the other camera. Record a day, then run python -m server.trust.cli calibrate-camera --camera ${s.id}.`));
+    else if (!first) sect.append(el("p", "note", "A second camera: where its sightings cross the first camera's, an object with no ID becomes a track."));
     out.push(sect);
   } else if (s.type === "remoteid") {
     out.push(section("Scanner", null, kv([["Drones heard now", fmtNum(tracks.filter((t) => t.sources.includes("remoteid")).length)]], "kv list")));
+    const wifi = (S.snap.drone_wifi || []).filter((d) => d.sensor_id === s.id);
+    const sect = section("Drone Wi-Fi", wifi.length ? `${wifi.length} heard` : "none heard",
+      kv(wifi.map((d) => [d.make, `${d.rssi_dbm != null ? `${fmtNum(d.rssi_dbm)} dBm, ` : ""}${fmtNum(d.age_s, 0)} s ago`,
+        `Heard for ${fmtNum(d.since_s, 0)} s`]), "kv list"));
+    sect.append(el("p", "note", "Drones flown from a phone over their own Wi-Fi network, recognised by the network's name or the maker's address. Wi-Fi says one is within a few hundred meters, not where."));
+    out.push(sect);
   }
   return out;
 }
@@ -2015,13 +2083,14 @@ function renderEvents() {
   const alerts = S.snap ? S.snap.alerts.filter(alertShown) : [];
   const label = Object.fromEntries(EVENT_KINDS);
   const rows = alerts.map((a) => {
-    const go = (a.track_id && S.tracks.has(a.track_id)) || (a.kind === "unidentified" && S.cameraSensor);
+    const go = (a.track_id && S.tracks.has(a.track_id)) || (a.kind === "unidentified" && sensorById(a.sensor_id));
     const li = el("li", `evt e-${a.kind}${go ? " go" : ""}`);
     li.dataset.kind = a.kind;
     if (a.track_id) li.dataset.track = a.track_id;
+    if (a.sensor_id) li.dataset.sensor = a.sensor_id;
     li.title = go ? "Click to open" : "This track is no longer in view";
     li.append(el("time", null, `${fmtTime(a.ts)}Z`), el("span", `kind k-${a.kind}`, label[a.kind] || a.kind),
-      el("span", "msg", a.message));
+      el("span", "msg", alertText(a)));
     return li;
   });
   $("event-list").replaceChildren(...rows);
@@ -2040,6 +2109,10 @@ const TL_ORDER = ["trusted", "checking", "noid", "suspect"];  // bottom to top i
 function recordPicture(snap) {
   const h = S.picHist;
   if (h.length && h[h.length - 1][0] === snap.ts) return;
+  if (h.length && snap.ts < h[h.length - 1][0]) {  // a restarted replay: start the history over
+    h.length = 0;
+    S.fusionHist.length = 0;
+  }
   const n = { trusted: 0, checking: 0, noid: 0, suspect: 0 };
   for (const t of shownTracks()) n[status(t)]++;
   h.push([snap.ts, n]);
@@ -2052,7 +2125,7 @@ function spoofEpisodes(alerts, now) {
   const eps = [];
   const sorted = [...alerts].sort((a, b) => a.ts - b.ts);
   for (const a of sorted) {
-    if (a.kind !== "spoof_suspected") continue;
+    if (a.kind !== "spoof_suspected" || !a.track_id) continue;  // a bar needs its track
     const clear = sorted.find((c) => c.kind === "cleared" && c.track_id === a.track_id && c.ts > a.ts);
     const t = S.snap.tracks.find((x) => x.id === a.track_id);
     const open = !clear && t && status(t) === "suspect";
@@ -2153,7 +2226,7 @@ function renderTimeline() {
     hover(grp, () => [el("b", null, `${ep.name}  `), document.createTextNode(ep.end == null
       ? `flagged at ${fmtTime(ep.a.ts)}Z; no longer in view`
       : `flagged ${fmtTime(ep.a.ts)}Z, ${ep.open ? "still flagged" : `cleared ${fmtTime(ep.end)}Z`} (${fmtDur(ep.end - ep.a.ts)})`)]);
-    grp.addEventListener("click", () => { tip.hidden = true; openEvent(ep.a.kind, ep.a.track_id); });
+    grp.addEventListener("click", () => { tip.hidden = true; openEvent(ep.a.kind, ep.a.track_id, ep.a.sensor_id); });
     kids.push(grp);
   }
 
@@ -2168,8 +2241,8 @@ function renderTimeline() {
     if (!(a.kind in laneOf)) continue;
     const cy = a.kind === "spoof_suspected" ? yc(a.kind) + laneH / 2 - 4 : yc(a.kind);
     const mark = svg("path", { class: `ev k-${a.kind}`, d: shape[a.kind](x(a.ts), cy) });
-    hover(mark, () => [el("b", null, `${fmtTime(a.ts)}Z  `), document.createTextNode(a.message)]);
-    mark.addEventListener("click", () => { tip.hidden = true; openEvent(a.kind, a.track_id); });
+    hover(mark, () => [el("b", null, `${fmtTime(a.ts)}Z  `), document.createTextNode(alertText(a))]);
+    mark.addEventListener("click", () => { tip.hidden = true; openEvent(a.kind, a.track_id, a.sensor_id); });
     kids.push(mark);
   }
 

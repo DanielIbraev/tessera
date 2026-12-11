@@ -7,6 +7,11 @@ The ESP32 (firmware/) only listens. For every Remote ID broadcast it hears it pr
 JSON line with the raw bytes, the transmitter address and the signal strength. This
 script decodes those bytes (odid.py) and publishes tessera/detections/remoteid messages in
 the format CLAUDE.md describes. The pilot's position is never decoded or published.
+
+It also passes on "drone Wi-Fi" lines: the scanner heard a beacon from a drone's own
+Wi-Fi network (a toy or small drone flown from a phone, which often sends no Remote ID).
+A beacon carries no position, so these become kind "presence" detections: which drone
+make, its address as the ID, and the signal strength. At most one per drone every 5 s.
 """
 import argparse
 import json
@@ -17,6 +22,7 @@ import time
 from nodes.remoteid.odid import decode_payload
 
 ID_MAX_AGE_S = 60.0  # forget a transmitter's ID after a minute of silence
+PRESENCE_EVERY_S = 5.0  # how often to report the same drone Wi-Fi network
 HOUR_MS = 3_600_000
 
 
@@ -45,12 +51,19 @@ class RemoteIdBridge:
     def __init__(self, sensor_id: str = "rid-1"):
         self.sensor_id = sensor_id
         self.ids: dict[str, dict] = {}  # transmitter address -> latest Basic ID + when heard
-        self.stats = {"lines": 0, "payloads": 0, "detections": 0, "waiting_for_id": 0}
+        self.stats = {"lines": 0, "payloads": 0, "detections": 0, "waiting_for_id": 0,
+                      "drone_wifi": 0}
+        self.presence_sent: dict[str, int] = {}  # drone Wi-Fi address -> when last reported
 
     def handle_line(self, line: str, now_ms: int) -> list[dict]:
         self.stats["lines"] += 1
         try:
             msg = json.loads(line)
+        except ValueError:
+            return []
+        if isinstance(msg, dict) and msg.get("src") == "wifi_drone":
+            return self._drone_wifi(msg, now_ms)
+        try:
             data = bytes.fromhex(msg["hex"])
         except (ValueError, KeyError, TypeError):
             return []  # hello/stats lines, or a line garbled by a reconnect
@@ -102,6 +115,25 @@ class RemoteIdBridge:
         self.stats["detections"] += len(out)
         self._forget_old(now_ms)
         return out
+
+    def _drone_wifi(self, msg: dict, now_ms: int) -> list[dict]:
+        """A drone's own Wi-Fi network was heard: no position, just "it's near"."""
+        mac = str(msg.get("mac", "")).lower()
+        if len(mac) != 17:
+            return []
+        if now_ms - self.presence_sent.get(mac, -10**12) < PRESENCE_EVERY_S * 1000:
+            return []
+        self.presence_sent[mac] = now_ms
+        for k in [k for k, t in self.presence_sent.items() if now_ms - t > ID_MAX_AGE_S * 1000]:
+            del self.presence_sent[k]
+        det = {"sensor_id": self.sensor_id, "sensor_type": "remoteid", "ts": now_ms,
+               "kind": "presence", "id_hint": f"wifi-{mac}", "transport": "wifi",
+               "make": str(msg.get("match") or "drone")[:40]}
+        if isinstance(msg.get("rssi"), (int, float)):
+            det["rssi_dbm"] = msg["rssi"]
+        self.stats["drone_wifi"] += 1
+        self.stats["detections"] += 1
+        return [det]
 
     def _forget_old(self, now_ms: int) -> None:
         for mac in [k for k, v in self.ids.items() if now_ms - v["seen_ms"] > ID_MAX_AGE_S * 1000]:

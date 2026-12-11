@@ -8,7 +8,8 @@ Each drone shows one thing the system has to handle:
 - transit: a fixed-wing drone crossing 1 km east of campus at 100 m. Remote ID only: the
   camera can't see something that small that far away, so nothing confirms or denies it.
 - dark: a multirotor loitering in the camera's view with no Remote ID. Only the camera
-  sees it, so it shows up as an unidentified object.
+  sees it, so it shows up as an unidentified object. It's a toy flown from a phone, so
+  the scanner also hears its own Wi-Fi network while it's within 400 m ("drone Wi-Fi").
 - fake: a Remote ID broadcast for a drone that isn't there, claiming to hover over the
   fields. It is software-injected test data, like the spoofed aircraft; nothing transmits.
   The camera should see it and doesn't, so its trust falls.
@@ -111,6 +112,20 @@ def add_drones(sim, site, start_ms: int, seed: int = 0) -> tuple[list[dict], dic
                     px, _ = cam.project(p[None])
                     f.detections_uv = np.vstack([f.detections_uv, px[0] + rng.normal(0, 2.0, 2)])
 
+        if name == "dark":
+            # A toy drone flown from a phone: no Remote ID, but its own Wi-Fi network
+            # beacons, which the scanner (at the site) hears within a few hundred meters.
+            wifi = RemoteIdBridge("rid-1")
+            wrng = np.random.default_rng(seed + 77)  # its own, so the other drones don't change
+            wifi_mac = "02:" + ":".join(f"{b:02x}" for b in wrng.integers(0, 256, 5))
+            for k, ts in enumerate(t):
+                dist = float(np.linalg.norm(P[k] - np.array([0.0, 0.0, 15.0])))
+                if dist > 400:
+                    continue
+                rssi = int(round(-45 - 20 * np.log10(max(dist, 1.0)) + wrng.normal(0, 3)))
+                line = json.dumps({"src": "wifi_drone", "mac": wifi_mac, "rssi": rssi, "ch": 1,
+                                   "match": "Toy FPV drone"})
+                detections += wifi.handle_line(line, start_ms + int(ts * 1000))
         if not broadcasts:
             continue
         if not real:

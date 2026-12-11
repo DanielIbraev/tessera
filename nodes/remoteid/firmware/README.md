@@ -70,21 +70,23 @@ core version uses.
 The port runs at 115200 baud and sends one JSON object per line, each ending in `\n`:
 
 ```
-{"hello":"tessera-rid","fw":"0.1"}
+{"hello":"tessera-rid","fw":"0.2"}
 {"src":"ble","mac":"60:60:1f:aa:bb:cc","rssi":-67,"ch":0,"hex":"0d0102125445535453455249414c30303030303030303031000000"}
 {"src":"wifi","mac":"60:60:1f:aa:bb:cd","rssi":-71,"ch":6,"hex":"0d05f2190102125445535453455249414c30303030303030303031000000"}
-{"stats":{"ble":1,"wifi":1,"uptime_s":10}}
+{"src":"wifi_drone","mac":"60:60:1f:aa:bb:ce","rssi":-74,"ch":1,"match":"DJI Tello"}
+{"stats":{"ble":1,"wifi":1,"wifi_drone":1,"uptime_s":10}}
 ```
 
 | Field | Meaning |
 |---|---|
 | `hello` | Sent once at boot, with the firmware version in `fw`. |
-| `src` | `"ble"` or `"wifi"`: which radio heard it. |
+| `src` | `"ble"` or `"wifi"`: which radio heard the Remote ID. `"wifi_drone"`: a beacon from a drone's own Wi-Fi network (see below). |
 | `mac` | The transmitter's address, lowercase and colon separated. |
 | `rssi` | Signal strength in dBm (closer to 0 is stronger). |
 | `ch` | The Wi-Fi channel it was heard on. Always 0 for Bluetooth. |
 | `hex` | The Remote ID bytes, untouched, starting at the `0x0D` byte: `[0x0D][message counter][one 25-byte message, or a message pack]`. |
-| `stats` | Sent every 10 s. Counts the Remote ID lines sent since boot, per source, and gives the seconds since boot. |
+| `match` | `wifi_drone` lines only: which rule in `DRONE_SIGNS` recognised the drone, such as `"DJI Tello"` or `"Parrot"`. The network name itself is never printed. |
+| `stats` | Sent every 10 s. Counts the lines sent since boot, per source, and gives the seconds since boot. |
 
 The two example `hex` values above are made up. Both carry the same Basic ID message
 (serial number `TESTSERIAL0000000001`, multirotor). The Bluetooth one carries it as a
@@ -97,9 +99,15 @@ Skip those lines. If the host opens the port after the board has booted, it miss
 
 ## Settings in the sketch
 
-- `WIFI_CHANNELS`: the Wi-Fi channels to listen on. The default `{6}` stays on channel 6,
-  where Remote ID beacons usually are. With `{1, 6, 11}` it spends `WIFI_HOP_MS` on each
-  in turn.
+- `WIFI_CHANNELS`: the Wi-Fi channels to listen on, `WIFI_HOP_MS` on each in turn. The
+  default `{6, 1, 6, 11}` spends half its time on channel 6, where Remote ID beacons
+  usually are, and the rest on 1 and 11, where drone Wi-Fi networks usually are. `{6}`
+  stays on channel 6 only, which is best for Remote ID alone.
+- `DRONE_SIGNS`: how a drone's own Wi-Fi network is recognised: the start of the network
+  name each maker uses out of the box (`TELLO-`, `Spark-`, `ANAFI-`, `WIFI-UFO`...), or
+  the maker's part of the address (DJI and Parrot). Add a line to recognise another make.
+  A drone whose owner renamed its network is only caught by the address rule. The same
+  drone is printed at most once a second.
 - `TRY_BLE5_EXTENDED_SCAN`: when this is 1 and the core supports it, the board runs a
   Bluetooth 5 extended scan, which also hears the ordinary Bluetooth 4 adverts. Set it to
   0 to fall back to the plain Bluetooth 4 scan.
@@ -110,10 +118,12 @@ Skip those lines. If the host opens the port after the board has booted, it miss
   so it never connects to a network, never scans and never sends probe requests. It never
   sends a raw frame either. The Bluetooth scan is passive: it never sends scan requests
   and never advertises.
-- **It never keeps or prints anything that isn't Remote ID.** Every Bluetooth advert and
-  Wi-Fi beacon is checked against the Remote ID signature inside the radio callback. Phone
-  and laptop addresses, Wi-Fi network names and every other advert are dropped right
-  there, on the chip.
+- **It never keeps or prints anything that isn't Remote ID or a drone's own network.**
+  Every Bluetooth advert and Wi-Fi beacon is checked inside the radio callback against
+  the Remote ID signature and the drone rules in `DRONE_SIGNS`. For a drone network it
+  prints only the drone's address and which rule matched. Phone and laptop addresses,
+  every Wi-Fi network name (drones' included) and every other advert are dropped right
+  there, on the chip. Only beacons get through the filter, and beacons carry no traffic.
 - **It never decodes or changes the Remote ID bytes.** It forwards them exactly as
   received, and the host does the decoding.
 - **It never writes to flash.** Wi-Fi settings live in RAM only.

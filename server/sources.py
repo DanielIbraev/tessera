@@ -81,6 +81,30 @@ def camera_from_site(site: Site, calibration_path: Path = CALIBRATION_PATH):
                                    position_enu=pos), False
 
 
+def extra_cameras_from_site(site: Site, config_dir: Path = ROOT / "config") -> dict:
+    """Every camera after the first in the site config, as {sensor id: (model, calibrated?)}.
+    These only find and triangulate objects. A camera's own calibration file,
+    config/camera_calibration_<id>.json, replaces its compass values when it exists."""
+    out = {}
+    for s in [s for s in site.sensors if s.get("type") == "camera"][1:]:
+        sid = s.get("id")
+        if not sid:
+            continue
+        pos = site.sensor_enu(s)
+        path = Path(config_dir) / f"camera_calibration_{sid}.json"
+        if path.exists():
+            c = json.loads(path.read_text())
+            out[sid] = (CameraModel.from_angles(c["heading_deg"], c["tilt_deg"], c["roll_deg"],
+                                                width=c["width"], height=c["height"], focal_px=c["focal_px"],
+                                                k1=c.get("k1", 0.0), position_enu=pos), True)
+        else:
+            # Uncalibrated: still drawn on the map, but too rough to triangulate with.
+            out[sid] = (CameraModel.from_angles(s["heading_deg"], s["tilt_deg"], s.get("roll_deg", 0.0),
+                                                width=s["width"], height=s["height"], hfov_deg=s["hfov_deg"],
+                                                position_enu=pos), False)
+    return out
+
+
 def load_rssi_model(path: Path = RSSI_MODEL_PATH):
     from server.trust.evidence import RssiModel
     if Path(path).exists():

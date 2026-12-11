@@ -20,7 +20,7 @@ from server.api.app import AppState, broadcast, create_app
 from server.common.site import ROOT, load_site
 from server.pipeline import Pipeline
 from server.playback import PlayClock
-from server.sources import (CALIBRATION_PATH, camera_from_site, load_rssi_model, sim_detections,
+from server.sources import (CALIBRATION_PATH, camera_from_site, extra_cameras_from_site, load_rssi_model, sim_detections,
                             sim_truth)
 
 
@@ -123,8 +123,12 @@ def main(argv=None):
         camera, calibrated = camera_from_site(site)
         rssi = load_rssi_model()
         print(f"camera calibrated: {calibrated}; signal model: {'yes' if rssi else 'not fitted yet'}")
+        extra = extra_cameras_from_site(site)
+        if extra:
+            print("more cameras: " + ", ".join(f"{k} ({'calibrated' if c else 'not calibrated, so not triangulating'})"
+                                               for k, (_, c) in extra.items()))
         pipeline = Pipeline(site, rssi_model=rssi, camera=camera, camera_calibrated=calibrated,
-                            mode=args.source)
+                            extra_cameras=extra, mode=args.source)
         if calibrated:
             pipeline.calibration_info = json.loads(CALIBRATION_PATH.read_text())
         if args.source == "replay":

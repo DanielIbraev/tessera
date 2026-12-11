@@ -556,4 +556,10 @@ body.boot .box::after {
   padding: 4px 12px; border: 1px solid var(--hud-dim); background: rgba(7, 11, 14, .7);
   font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
 #intro .skip:hover { color: var(--ink); border-color: var(--hud); }
-@media (prefers-reduced-motion: reduce) { body.boot * { animation: none !important; } }
+/* people who ask their system for less motion get no start-up sequence (intro.js skips
+   it) and nothing that moves on its own: no sweep, no pulses */
+@media (prefers-reduced-motion: reduce) {
+  body.boot *, .scope-wrap .sweep, #scope .site-pulse, #tl .ep .pulse, #mode i,
+  .seg.alerts.hot::after { animation: none !important; }
+  .scope-wrap .sweep { display: none; }
+}

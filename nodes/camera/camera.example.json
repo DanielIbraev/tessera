@@ -1,5 +1,5 @@
 {
-  "_note": "Copy to camera.json and edit. heading_deg (compass direction the lens points, clockwise from north) and tilt_deg (degrees above the horizon) start as rough values read from a phone compass/level app held against the camera. Once the server's calibration tool has matched camera detections to ADS-B aircraft, it writes config/camera_calibration.json (heading_deg, tilt_deg, roll_deg, focal_px, k1, width, height); copy that file to the Pi and pass --calibration, and its values replace the rough ones here. hfov_deg 66 is the AI Camera's spec-sheet horizontal field of view; a calibrated focal_px replaces it. width x height is the pixel frame boxes are reported in (4:3 like the sensor, so nothing is cropped). labels is the allowlist; person is never published.",
+  "_note": "Copy to camera.json and edit. heading_deg (compass direction the lens points, clockwise from north) and tilt_deg (degrees above the horizon) start as rough values read from a phone compass/level app held against the camera. Once the server's calibration tool has matched camera detections to ADS-B aircraft, it writes config/camera_calibration.json (heading_deg, tilt_deg, roll_deg, focal_px, k1, width, height); copy that file to the Pi and pass --calibration, and its values replace the rough ones here. hfov_deg 66 is the AI Camera's spec-sheet horizontal field of view; a calibrated focal_px replaces it. width x height is the pixel frame boxes are reported in (4:3 like the sensor, so nothing is cropped). labels is the allowlist; person is never published. motion: sky motion detection (nodes/camera/motion.py) for dots too small for the detector; enabled false turns it off, min_elevation_deg masks out everything lower (trees, buildings, people), and the other keys are MotionConfig tuning.",
   "sensor_id": "cam-1",
   "heading_deg": 180.0,
   "tilt_deg": 20.0,
@@ -9,7 +9,17 @@
   "width": 1280,
   "height": 960,
   "model": "/usr/share/imx500-models/imx500_network_ssd_mobilenetv2_fpnlite_320x320_pp.rpk",
-  "labels": ["airplane", "bird", "kite"],
+  "labels": [
+    "airplane",
+    "bird",
+    "kite"
+  ],
   "min_confidence": 0.4,
-  "max_fps": 2
+  "max_fps": 2,
+  "motion": {
+    "enabled": true,
+    "min_elevation_deg": 4.0,
+    "threshold": 14.0,
+    "persist_frames": 3
+  }
 }

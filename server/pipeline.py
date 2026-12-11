@@ -18,6 +18,7 @@ import numpy as np
 from server.common.site import Site
 from server.fusion.threat import threat_score
 from server.fusion.tracker import Tracker, TrackerConfig, measurement_from_detection
+from server.fusion.triangulate import MAX_DT_S, triangulate
 from server.trust.camera import CameraModel
 from server.trust.engine import AdsbObservation, TrustConfig, TrustEngine
 from server.trust.evidence import RssiModel
@@ -87,6 +88,7 @@ class Pipeline:
 
     def __init__(self, site: Site, *, rssi_model: RssiModel | None = None,
                  camera: CameraModel | None = None, camera_calibrated: bool = False,
+                 extra_cameras: dict | None = None,
                  mode: str = "live", tracker_cfg: TrackerConfig | None = None,
                  trust_cfg: TrustConfig | None = None, batch_s: float = 0.5):
         self.site = site
@@ -99,6 +101,18 @@ class Pipeline:
         # aircraft and raises false alarms (see docs/results).
         self.camera = camera
         self.camera_calibrated = camera_calibrated
+        # Every camera by sensor id, as (model, calibrated?). The first one in the site
+        # config is the one the trust layer uses; the others only find and triangulate
+        # objects. Frames from a camera nobody configured are matched with the first
+        # camera's model only when it's the only one (old recordings, the simulator).
+        first = site.sensor("camera")
+        self.camera_id = first["id"] if first and first.get("id") else "cam-1"
+        self.cameras: dict[str, tuple] = {}
+        if camera is not None:
+            self.cameras[self.camera_id] = (camera, camera_calibrated)
+        self.cameras.update(extra_cameras or {})
+        self._sightings: deque = deque()  # (ts, camera id, origin, ray) not explained by an ID
+        self.drone_wifi: dict[str, dict] = {}  # drone Wi-Fi networks heard (kind "presence")
         self.calibration_info: dict | None = None  # how well the camera calibration fit
         self.trust = TrustEngine(rssi_model, receiver_enu=receiver,
                                  camera=camera if camera_calibrated else None, config=trust_cfg)
@@ -106,12 +120,11 @@ class Pipeline:
         self._batch: list = []
         self._batch_start: float | None = None
         self.now = 0.0
-        self.alerts: deque = deque(maxlen=50)
+        self.alerts: deque = deque(maxlen=200)  # enough for the console's 15-minute timeline
         self.new_alerts: list = []  # drained by whoever publishes alerts (live mode)
         self._trust_events_seen = 0
         self._inside: set = set()  # (track_id, fence name) currently inside
         self.bearings: list = []
-        self._bearings_ts = 0.0
         self._unknown: deque = deque()  # recent unmatched camera rays (ts, ray)
         self._unknown_alert_ts = -1e9
         self.counts = {"adsb": 0, "camera": 0, "remoteid": 0, "other": 0}
@@ -145,23 +158,56 @@ class Pipeline:
         elif det.get("kind") == "bearings":
             self._flush()
             self._camera_frame(det, ts)
+        elif det.get("kind") == "presence":
+            self._presence(det, ts)
+
+    # A drone's own Wi-Fi network heard by the scanner: no position, so no track, but
+    # worth knowing. Reported again if it goes quiet for 10 minutes and comes back.
+    PRESENCE_FORGET_S = 600.0
+
+    def _presence(self, det: dict, ts: float) -> None:
+        key = det.get("id_hint") or f"{det.get('sensor_id')}:{det.get('make')}"
+        seen = self.drone_wifi.get(key)
+        if seen is None or ts - seen["last"] > self.PRESENCE_FORGET_S:
+            rssi = det.get("rssi_dbm")
+            signal = f", signal {rssi:.0f} dBm" if isinstance(rssi, (int, float)) else ""
+            self._alert(ts, None, "unidentified",
+                        f"Drone Wi-Fi heard by {det.get('sensor_id')}: {det.get('make', 'a drone')}{signal}. "
+                        "Wi-Fi gives no position, only that it's within a few hundred meters",
+                        sensor_id=det.get("sensor_id"))
+            seen = {"first": ts}
+        seen.update(last=ts, make=det.get("make"), rssi_dbm=det.get("rssi_dbm"),
+                    sensor_id=det.get("sensor_id"))
+        self.drone_wifi[key] = seen
 
     def _flush(self) -> None:
         if self._batch:
             self.tracker.process(self._batch)
         self._batch, self._batch_start = [], None
 
+    def _camera_for(self, sensor_id):
+        """(model, calibrated?, primary?) for a camera frame, or (None, False, False)."""
+        if sensor_id in self.cameras:
+            model, calibrated = self.cameras[sensor_id]
+            return model, calibrated, sensor_id == self.camera_id
+        if len(self.cameras) <= 1 and self.camera is not None:
+            return self.camera, self.camera_calibrated, True
+        return None, False, False
+
     def _camera_frame(self, msg: dict, ts: float) -> None:
         dets = msg.get("detections", [])
         uv = np.array([[d["u_px"], d["v_px"]] for d in dets], float).reshape(-1, 2)
-        self.trust.observe_camera(ts, uv)
-        if self.camera is not None and len(uv):
-            rays = self.camera.pixel_to_ray_enu(uv)
+        sid = msg.get("sensor_id") or "camera"
+        camera, calibrated, primary = self._camera_for(sid)
+        if primary or camera is None:
+            self.trust.observe_camera(ts, uv)  # the trust layer knows one camera only
+        if camera is not None and len(uv):
+            rays = camera.pixel_to_ray_enu(uv)
         else:
             rays = None
         tracks = self.tracker.confirmed()
-        dirs, ids = [], []
-        cam_pos = self.camera.position_enu if self.camera is not None else np.zeros(3)
+        dirs, ids, has_id = [], [], []
+        cam_pos = camera.position_enu if camera is not None else np.zeros(3)
         gates = []
         for tr in tracks:
             x, _ = tr.predicted(ts)
@@ -169,45 +215,86 @@ class Pipeline:
             dist = float(np.linalg.norm(d))
             dirs.append(d / dist)
             ids.append(tr.id)
+            has_id.append(bool(tr.id_hint))
             # 1 degree, or 15 m of position error at this range if that's wider: it only
             # widens for things closer than about 900 m, i.e. drones
             gates.append(max(1.0, float(np.degrees(np.arctan(15.0 / dist)))))
-        self.bearings = []
+        # one camera's frame replaces that camera's lines, not the others'
+        self.bearings = [b for b in self.bearings if b["sensor_id"] != msg.get("sensor_id")]
         for k, d in enumerate(dets):
-            match = None
+            match, matched_id = None, False
             if rays is not None and dirs:
                 ang = np.degrees(np.arccos(np.clip(np.array(dirs) @ rays[k], -1, 1)))
                 j = int(np.argmin(ang))
-                if ang[j] < (gates[j] if self.camera_calibrated else 8.0):
-                    match = ids[j]
+                if ang[j] < (gates[j] if calibrated else 8.0):
+                    match, matched_id = ids[j], has_id[j]
             if rays is not None:
                 b = float(np.degrees(np.arctan2(rays[k][0], rays[k][1])) % 360)
                 e = float(np.degrees(np.arcsin(rays[k][2])))
             else:
                 b, e = d.get("bearing_deg"), d.get("elevation_deg")
             self.bearings.append({"sensor_id": msg.get("sensor_id"), "bearing_deg": b,
-                                  "elevation_deg": e, "track_id": match, "label": d.get("label")})
+                                  "elevation_deg": e, "track_id": match, "label": d.get("label"),
+                                  "ts": int(ts * 1000)})
             if match is None and rays is not None:
-                self._note_unknown(ts, rays[k], b, e)
-        self._bearings_ts = ts
+                self._note_unknown(ts, sid, rays[k], b, e, d.get("label"))
+            # Anything not explained by a broadcast ID may be seen by another camera too:
+            # including sightings that already match a camera-only track, which is how
+            # that track keeps getting fixes.
+            if rays is not None and calibrated and not matched_id:
+                self._triangulate(ts, sid, cam_pos, rays[k])
 
-    def _note_unknown(self, ts, ray, bearing, elevation) -> None:
-        """Something the camera keeps seeing that no transponder explains."""
+    def _note_unknown(self, ts, sid, ray, bearing, elevation, label=None) -> None:
+        """Something a camera keeps seeing that no transponder explains."""
         while self._unknown and ts - self._unknown[0][0] > 10:
             self._unknown.popleft()
-        self._unknown.append((ts, ray))
-        near = sum(1 for _, r in self._unknown if np.degrees(np.arccos(np.clip(r @ ray, -1, 1))) < 2.0)
+        self._unknown.append((ts, sid, ray))
+        near = sum(1 for _, s, r in self._unknown
+                   if s == sid and np.degrees(np.arccos(np.clip(r @ ray, -1, 1))) < 2.0)
         if near >= 3 and ts - self._unknown_alert_ts > 60:
             self._unknown_alert_ts = ts
+            what = "a moving dot" if label == "motion" else "an object"
+            who = "Camera" if len(self.cameras) <= 1 else f"Camera {sid}"
             self._alert(ts, None, "unidentified",
-                        f"Camera sees an object with no ID broadcast at bearing {bearing:.0f}°, "
-                        f"elevation {elevation:.0f}°")
+                        f"{who} sees {what} with no ID broadcast at bearing {bearing:.0f}°, "
+                        f"elevation {elevation:.0f}°", sensor_id=sid)
+
+    def _triangulate(self, ts, sid, origin, ray) -> None:
+        """Pair this sighting with the closest one from another camera in the last
+        second. Where the two lines of sight cross becomes a position measurement for
+        the tracker, with no ID: a drone that broadcasts nothing gets a real track."""
+        while self._sightings and ts - self._sightings[0][0] > MAX_DT_S:
+            self._sightings.popleft()
+        best = None
+        for k, (t2, sid2, origin2, ray2) in enumerate(self._sightings):
+            if sid2 == sid:
+                continue
+            fix = triangulate(origin, ray, origin2, ray2)
+            if fix is not None and (best is None or fix.miss_m < best[1].miss_m):
+                best = (k, fix, sid2)
+        if best is None:
+            self._sightings.append((ts, sid, np.asarray(origin, float), np.asarray(ray, float)))
+            return
+        k, fix, sid2 = best
+        del self._sightings[k]  # each sighting is used once
+        lat, lon, alt = self.frame.to_geodetic(fix.point)
+        det = {"sensor_id": f"{sid2}+{sid}", "sensor_type": "camera", "kind": "position",
+               "ts": int(ts * 1000), "lat": float(lat), "lon": float(lon), "alt_m": float(alt),
+               "source": "triangulation"}
+        m = measurement_from_detection(det, self.frame)
+        # about how far off the point can be: the miss, or half a degree at that range
+        m.sigma_h = m.sigma_v = max(5.0, fix.miss_m, 0.009 * max(fix.range_m))
+        if self._batch_start is None:
+            self._batch_start = ts
+        self._batch.append(m)
 
     # ---- housekeeping ---------------------------------------------------------------
     def tick(self, now: float | None = None) -> None:
         # a replay clock can run ahead of the last message (quiet sky); time still passes
         now = self.now = self.now if now is None else max(self.now, now)
         self._flush()
+        for key in [k for k, v in self.drone_wifi.items() if now - v["last"] > self.PRESENCE_FORGET_S]:
+            del self.drone_wifi[key]
         for tr in self.tracker.prune(now):
             self._inside = {k for k in self._inside if k[0] != tr.id}
             self.history.pop(tr.id, None)
@@ -262,8 +349,10 @@ class Pipeline:
             return self.callsigns[icao]
         return (icao or tid or "unknown").upper()
 
-    def _alert(self, ts, track_id, kind, message) -> None:
+    def _alert(self, ts, track_id, kind, message, sensor_id=None) -> None:
         alert = {"ts": int(ts * 1000), "track_id": track_id, "kind": kind, "message": message}
+        if sensor_id:
+            alert["sensor_id"] = sensor_id  # the sensor to open when there's no track
         self.alerts.appendleft(alert)
         self.new_alerts.append(alert)
 
@@ -304,7 +393,7 @@ class Pipeline:
                           for a, b, c in zip(tlat, tlon, talt)],
             })
         tracks.sort(key=lambda t: -t["threat"]["score"])
-        fresh_bearings = self.bearings if self.now - self._bearings_ts < 3 else []
+        fresh_bearings = [b for b in self.bearings if self.now - b["ts"] / 1000 < 3]
         sensors = [{"id": sid, "type": st.type, "status": st.status(self.now), "count": st.count,
                     "age_s": None if st.last_ts is None else round(self.now - st.last_ts, 1),
                     "rate": st.rate(self.now), "rate_history": st.rate_history(self.now),
@@ -313,6 +402,12 @@ class Pipeline:
         return {
             "type": "snapshot", "ts": int(self.now * 1000), "mode": self.mode,
             "tracks": tracks, "bearings": fresh_bearings, "alerts": list(self.alerts),
+            # drone Wi-Fi networks heard in the last minute
+            "drone_wifi": [{"id": k, "make": v["make"], "rssi_dbm": v["rssi_dbm"],
+                            "sensor_id": v["sensor_id"], "age_s": round(self.now - v["last"], 1),
+                            "since_s": round(self.now - v["first"], 1)}
+                           for k, v in sorted(self.drone_wifi.items(), key=lambda kv: -kv[1]["last"])
+                           if self.now - v["last"] < 60],
             "sensors": sensors,
             "stats": {"tracks": len(tracks), "messages": dict(self.counts),
                       "alerts_active": sum(1 for t in tracks if t["trust"] and t["trust"]["alert"]),
