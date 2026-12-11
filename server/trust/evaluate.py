@@ -1,6 +1,11 @@
 """Run the simulator end to end and measure the trust layer.
 
     python -m server.trust.evaluate --seeds 5 --out docs/results
+    python -m server.trust.evaluate --adaptive --seeds 5 --out docs/results
+
+--adaptive adds attackers who know the checks (sim.ADAPTIVE_KINDS) to every simulated
+day and reports each spoof type separately. It writes only roc_adaptive.png (plus the
+JSON on stdout), so the default results in --out are left alone.
 
 Steps per seed:
 1. Fit the signal-strength model on a separate clean day (no spoofs).
@@ -22,9 +27,10 @@ import numpy as np
 from server.trust.calibrate import Frame, angular_errors, auto_calibrate, error_stats
 from server.trust.engine import TrustEngine
 from server.trust.evidence import RssiModel
-from server.trust.sim import SimConfig, simulate
+from server.trust.sim import ADAPTIVE_KINDS, SimConfig, adaptive_config, simulate
 
 SPOOF_KINDS = ("ghost", "ghost_matched", "drift")
+CONFIGS = ("no_camera", "compass_camera", "calibrated_camera")
 
 
 def fit_rssi_on_clean_day(seed: int) -> RssiModel:
@@ -94,7 +100,7 @@ def score_tracks(sim, engine, warmup_s=20.0) -> list[dict]:
                 "time_to_flag": (float(seg_alerts[0] - t0) if seg_alerts else
                                  (0.0 if label != "genuine" and p_at[0] < engine.cfg.alert_below
                                   else None)),
-                "in_view": st.kind in ("ghost", "ghost_matched", "drift") and _crossed_view(sim, st)})
+                "in_view": st.kind != "genuine" and _crossed_view(sim, st)})
     return rows
 
 
@@ -136,7 +142,7 @@ def summarize(rows) -> dict:
     out["false_alerts_per_track_hour"] = round(out["false_alerts"] / max(out["genuine_hours"], 1e-9), 3)
     out["auc_all"] = round(auc([1 - r["min_p"] for r in spoof], neg), 4)
     by = {}
-    for kind in SPOOF_KINDS:
+    for kind in SPOOF_KINDS + ADAPTIVE_KINDS:
         rs = [r for r in spoof if r["label"] == kind]
         if not rs:
             continue
@@ -153,32 +159,72 @@ def summarize(rows) -> dict:
     return out
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--seeds", type=int, default=5)
-    ap.add_argument("--out", default="docs/results")
-    ap.add_argument("--no-plots", action="store_true")
-    args = ap.parse_args(argv)
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-
-    configs = ("no_camera", "compass_camera", "calibrated_camera")
-    rows = {c: [] for c in configs}
+def run_seeds(seeds: int, sim_cfg: SimConfig | None = None):
+    """Simulate, calibrate and score every seed under all three camera setups.
+    Returns (rows per camera setup, calibration per seed, (sim, engine) for seed 0)."""
+    rows = {c: [] for c in CONFIGS}
     calib, example = [], None
-    for seed in range(args.seeds):
-        sim = simulate(seed)
+    for seed in range(seeds):
+        sim = simulate(seed, sim_cfg)
         rssi_model = fit_rssi_on_clean_day(seed)
         cal = calibration_experiment(sim)
         calib.append(cal)
         cams = {"no_camera": None, "compass_camera": sim.believed_camera,
                 "calibrated_camera": cal["result"].camera}
-        for c in configs:
+        for c in CONFIGS:
             engine = run_engine(sim, rssi_model, cams[c], record_history=True)
             rows[c].extend(score_tracks(sim, engine))
             if seed == 0 and c == "calibrated_camera":
                 example = (sim, engine)
         print(f"seed {seed}: calibration {cal['before']['total_deg']['median']:.2f} deg -> "
               f"{cal['after']['total_deg']['median']:.3f} deg (median, held out)")
+    return rows, calib, example
+
+
+def adaptive_table(summary: dict) -> str:
+    """Plain-text table of one camera setup's per-type results."""
+    lines = [f"{'type':<14}{'caught':>9}{'in view':>10}{'median s':>10}{'AUC':>7}"]
+    for kind, b in summary["by_type"].items():
+        ttf = "-" if b["median_time_to_flag_s"] is None else f"{b['median_time_to_flag_s']:.0f}"
+        lines.append(f"{kind:<14}{b['detected']:>4} / {b['n']:<3}"
+                     f"{b['detected_when_in_view']:>4} / {b['crossed_camera_view']:<3}"
+                     f"{ttf:>8}{b['auc']:>9.2f}")
+    lines.append(f"false alerts: {summary['false_alerts']} in {summary['genuine_hours']} genuine "
+                 f"track-hours ({summary['false_alerts_per_track_hour']} per track-hour)")
+    return "\n".join(lines)
+
+
+def main_adaptive(args, out: Path):
+    rows, calib, _ = run_seeds(args.seeds, adaptive_config())
+    results = {
+        "seeds": args.seeds, "adaptive_kinds": list(ADAPTIVE_KINDS),
+        "calibration_after": error_stats(np.concatenate([c["after_raw"] for c in calib])),
+        "trust": {c: summarize(rows[c]) for c in CONFIGS},
+    }
+    if not args.no_plots:
+        from server.trust import plots
+        plots.roc_by_kind_figure(rows["calibrated_camera"], SPOOF_KINDS + ADAPTIVE_KINDS,
+                                 out / "roc_adaptive.png", auc_fn=auc, roc_fn=roc_curve)
+    print(json.dumps(results, indent=2, default=float))
+    for c in ("no_camera", "calibrated_camera"):
+        print(f"\n{c}\n{adaptive_table(results['trust'][c])}")
+    return results
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--seeds", type=int, default=5)
+    ap.add_argument("--out", default="docs/results")
+    ap.add_argument("--no-plots", action="store_true")
+    ap.add_argument("--adaptive", action="store_true",
+                    help="add attackers who know the checks; writes only roc_adaptive.png")
+    args = ap.parse_args(argv)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if args.adaptive:
+        return main_adaptive(args, out)
+
+    rows, calib, example = run_seeds(args.seeds)
 
     results = {
         "seeds": args.seeds, "sim_minutes_per_seed": SimConfig().duration_s / 60,
@@ -192,7 +238,7 @@ def main(argv=None):
             "bearing_before": error_stats(np.concatenate([c["before_be"][0] for c in calib])),
             "bearing_after": error_stats(np.concatenate([c["after_be"][0] for c in calib])),
         },
-        "trust": {c: summarize(rows[c]) for c in configs},
+        "trust": {c: summarize(rows[c]) for c in CONFIGS},
     }
     (out / "results.json").write_text(json.dumps(results, indent=2, default=float))
     if not args.no_plots:

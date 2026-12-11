@@ -131,3 +131,35 @@ def timeline_figure(sim, engine, path):
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+def roc_by_kind_figure(rows, kinds, path, *, auc_fn, roc_fn):
+    """One ROC curve per spoof type against the same genuine tracks: the original
+    attackers dashed, the adaptive ones (who know the checks) solid."""
+    names = {"ghost": "Loud ghost", "ghost_matched": "Power-matched ghost",
+             "drift": "GPS drift", "shadow_drift": "Shadow drift (adaptive)",
+             "consistent": "Consistent ghost (adaptive)", "replay": "Replay (adaptive)"}
+    colors = {"ghost": BLUE, "ghost_matched": ORANGE, "drift": AQUA,
+              "shadow_drift": BLUE, "consistent": ORANGE, "replay": AQUA}
+    adaptive = ("shadow_drift", "consistent", "replay")
+    neg = np.array([1 - r["min_p"] for r in rows if not r["spoof"]])
+    fig, ax = plt.subplots(figsize=(6.2, 5.4))
+    ax.plot([0, 1], [0, 1], color=NEUTRAL, linewidth=1, linestyle="--")
+    for kind in kinds:
+        pos = np.array([1 - r["min_p"] for r in rows if r["label"] == kind])
+        if not len(pos):
+            continue
+        fpr, tpr = roc_fn(pos, neg)
+        ax.step(fpr, tpr, where="post", color=colors.get(kind, INK_2),
+                linestyle="-" if kind in adaptive else ":",
+                linewidth=2 if kind in adaptive else 1.5,
+                label=f"{names.get(kind, kind)}  AUC {auc_fn(pos, neg):.2f}")
+    ax.set_xlim(-0.01, 1.01)
+    ax.set_ylim(-0.01, 1.01)
+    ax.set_xlabel("Genuine tracks wrongly flagged (false positive rate)")
+    ax.set_ylabel("Spoofed tracks caught (true positive rate)")
+    ax.set_title("Spoof detection by attack type, calibrated camera")
+    ax.legend(loc="lower right", fontsize=8.5)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
