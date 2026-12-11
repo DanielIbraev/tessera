@@ -280,9 +280,12 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 #scope .hist.s-noid { fill: var(--noid); }
 #scope .rbl { stroke: var(--ink-2); stroke-dasharray: 3 3; stroke-width: 1; }
 #scope text.rbl-t { fill: var(--ink); font-size: 10px; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
-#scope .site-pulse { fill: none; stroke: var(--sensor); stroke-width: 1; transform-box: fill-box; transform-origin: center;
-  animation: site-pulse 2.4s ease-out infinite; }
-@keyframes site-pulse { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(2.2); opacity: 0; } }
+/* the site's pulse sits in HTML over the disc's center, not in the SVG: the SVG is redrawn
+   twice a second and an animation inside it made the browser repaint it every frame */
+.scope-wrap .site-ping { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px;
+  border: 1px solid var(--sensor); border-radius: 50%; pointer-events: none; opacity: 0;
+  will-change: transform, opacity; animation: site-pulse 2.4s ease-out infinite; }
+@keyframes site-pulse { 0% { transform: scale(.18); opacity: .9; } 100% { transform: scale(1); opacity: 0; } }
 #scope text { font: 10px var(--mono); fill: var(--ink-3); }
 #scope .disc { stroke: var(--hud-dim); }
 #scope .ring { fill: none; stroke: var(--hud-dim); stroke-width: 1; }
@@ -413,7 +416,8 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 .playback .pbody { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
 .playback .btn { width: 100%; }
 .timeline { min-width: 0; }
-#tl { flex: 1 1 0; width: 100%; height: 0; min-height: 0; }  /* fill the box, ignore the viewBox's own size */
+.tl-wrap { position: relative; flex: 1 1 0; min-height: 0; }
+#tl { position: absolute; inset: 0; width: 100%; height: 100%; }  /* fill the box, ignore the viewBox's own size */
 #tl text { font: 10px var(--mono); fill: var(--ink-3); }
 #tl .lane-name { font: 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; fill: var(--ink-4); }
 #tl .lane-name.has { fill: var(--ink-2); }
@@ -440,7 +444,7 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 #tl .ep .bar { fill: rgba(255, 77, 77, .22); stroke: rgba(255, 77, 77, .75); stroke-width: 1; }
 #tl .ep:hover .bar { fill: rgba(255, 77, 77, .4); }
 #tl .ep .ep-name { font-size: 8.5px; fill: #ffb3b3; letter-spacing: .04em; pointer-events: none; }
-#tl .ep .pulse { fill: var(--suspect); animation: pulse 1.2s ease-in-out infinite; }
+#tl .ep .pulse { fill: var(--suspect); }  /* the pulse is #tl-fx .glow, over the SVG */
 #tl .ev { cursor: pointer; stroke: var(--bg); stroke-width: 1; }
 #tl .ev.k-spoof_suspected { fill: var(--suspect); }
 #tl .ev.k-cleared { fill: var(--trusted); }
@@ -557,10 +561,50 @@ body.boot .box::after {
   padding: 4px 12px; border: 1px solid var(--hud-dim); background: rgba(7, 11, 14, .7);
   font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
 #intro .skip:hover { color: var(--ink); border-color: var(--hud); }
+/* ---- one-off effects (app.js: burst, flash, lockOn, syncGlows). Each moves only
+   transform and opacity, so the GPU draws it without repainting the page. ---- */
+.fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+/* a new contact on the scope: a ring opens where it appeared */
+.fx .ping { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%;
+  border: 1px solid currentColor; box-shadow: 0 0 8px currentColor; will-change: transform, opacity;
+  animation: contact 1.3s cubic-bezier(.1, .6, .3, 1) both; }
+@keyframes contact { 0% { transform: scale(.1); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
+/* the live end of an open spoof episode on the timeline */
+#tl-fx .glow { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; }
+#tl-fx .glow::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--suspect);
+  box-shadow: 0 0 10px var(--suspect); opacity: 0; will-change: transform, opacity; animation: glow 1.2s ease-out infinite; }
+@keyframes glow { 0% { transform: scale(.3); opacity: .8; } 100% { transform: scale(1.4); opacity: 0; } }
+/* a new event log row slides in with a brief highlight */
+.evt.new { position: relative; animation: evt-in .45s cubic-bezier(.2, .8, .2, 1) both; }
+.evt.new::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(127, 200, 220, .22), transparent 70%); animation: evt-flash 1.6s ease-out both; }
+@keyframes evt-in { from { transform: translateX(-10px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes evt-flash { from { opacity: 1; } to { opacity: 0; } }
+/* the alert counter blinks a frame of red when the number of suspects goes up */
+.seg.alerts::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  border: 1px solid var(--suspect); box-shadow: inset 0 0 16px rgba(255, 77, 77, .45); }
+/* the inspector "acquires" what was just selected: a glowing frame and one scan line */
+#inspector { overflow: hidden; }
+#inspector::before { content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0;
+  border: 1px solid #bff3ff; box-shadow: inset 0 0 18px rgba(127, 200, 220, .2); }
+#inspector::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 40px; z-index: 3; pointer-events: none;
+  opacity: 0; background: linear-gradient(180deg, rgba(228, 251, 255, .5) 0, rgba(127, 163, 173, .15) 2px, transparent); }
+/* a data block that just turned suspect: corner brackets close in on it once */
+.blk .lock { position: absolute; inset: -7px; pointer-events: none; color: var(--suspect);
+  background:
+    linear-gradient(currentColor, currentColor) top left / 8px 1px, linear-gradient(currentColor, currentColor) top left / 1px 8px,
+    linear-gradient(currentColor, currentColor) top right / 8px 1px, linear-gradient(currentColor, currentColor) top right / 1px 8px,
+    linear-gradient(currentColor, currentColor) bottom left / 8px 1px, linear-gradient(currentColor, currentColor) bottom left / 1px 8px,
+    linear-gradient(currentColor, currentColor) bottom right / 8px 1px, linear-gradient(currentColor, currentColor) bottom right / 1px 8px;
+  background-repeat: no-repeat; will-change: transform, opacity; animation: lock 1.6s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes lock { 0% { transform: scale(1.8); opacity: 0; } 25% { transform: scale(1); opacity: 1; }
+  60% { opacity: .2; } 70% { opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
+
 /* people who ask their system for less motion get no start-up sequence (intro.js skips
    it) and nothing that moves on its own: no sweep, no pulses */
 @media (prefers-reduced-motion: reduce) {
-  body.boot *, .scope-wrap .sweep, #scope .site-pulse, #tl .ep .pulse, #mode i,
-  .seg.alerts.hot::after { animation: none !important; }
+  body.boot *, .scope-wrap .sweep, .scope-wrap .site-ping, #tl .ep .pulse, #tl-fx .glow::before, #mode i,
+  .seg.alerts.hot::after, .evt.new, .evt.new::after { animation: none !important; }
+  .scope-wrap .site-ping, #tl-fx { display: none; }
   .scope-wrap .sweep { display: none; }
 }

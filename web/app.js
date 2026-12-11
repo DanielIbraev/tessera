@@ -12,6 +12,7 @@ const COLOR = {
 // from the stylesheet so the two can't drift apart; the system sans is only for sentences.
 const MONO = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace";
 const mapFont = (px, weight = "") => `${weight ? weight + " " : ""}${px}px ${MONO}`;
+const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)");  // the effects below skip themselves
 const STATUS = { suspect: "Spoof suspected", checking: "Checking", trusted: "Trusted", noid: "No ID" };
 const FILTERS = [
   ["all", "All"], ["suspect", "Suspect"], ["checking", "Checking"],
@@ -203,6 +204,30 @@ function maskedOut(t) {
 }
 const shownTracks = () => (S.snap ? S.snap.tracks.filter((t) => !maskedOut(t)) : []);
 
+// An element's size, remembered. Reading clientWidth right after changing the page makes
+// the browser lay out the whole page again on the spot; the panels used to do that five
+// times per snapshot. A ResizeObserver hands over new sizes (after its own layout pass),
+// so drawing never has to ask.
+const SIZES = new WeakMap();
+const sizeWatch = new ResizeObserver((entries) => {
+  let changed = false;
+  for (const e of entries) {
+    const old = SIZES.get(e.target), now = [e.target.clientWidth, e.target.clientHeight];
+    if (!old || old[0] !== now[0] || old[1] !== now[1]) changed = true;
+    SIZES.set(e.target, now);
+  }
+  if (changed && S.snap) schedulePanels();  // redraw at the new size
+});
+function boxSize(el) {
+  let s = SIZES.get(el);
+  if (!s) {
+    s = [el.clientWidth, el.clientHeight];  // the first time only
+    SIZES.set(el, s);
+    sizeWatch.observe(el);
+  }
+  return s;
+}
+
 // Move from (lat, lon) by `meters` toward compass `bearing`. Flat earth, fine within 50 km.
 function offsetLatLon(lat, lon, bearingDeg, meters) {
   const b = rad(bearingDeg);
@@ -375,6 +400,7 @@ function bindControls() {
   for (const b of $("units").querySelectorAll("button")) {
     b.addEventListener("click", () => {
       S.units = b.dataset.units;
+      S.scopeSeen = null;
       localStorage.setItem("tessera.units", S.units);
       drawRings();
       restyleAll();
@@ -845,7 +871,7 @@ function alertText(a) {
 function renderProfile() {
   if (!S.snap || !S.site) return;
   const g = $("profile-svg");
-  const W = g.clientWidth, H = g.clientHeight;
+  const [W, H] = boxSize(g);
   if (!W || !H) return;
   g.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const U = UNITS[S.units];
@@ -982,6 +1008,7 @@ function renderScopeRange() {
     b.title = `Show the scope out to ${label}`;
     b.addEventListener("click", () => {
       S.scopeIdx = i;
+      S.scopeSeen = null;  // a new range is not a sky full of new contacts
       localStorage.setItem("tessera.scope", String(i));
       renderScopeRange();
       renderScope();
@@ -991,7 +1018,7 @@ function renderScopeRange() {
 }
 function renderScope() {
   const g = $("scope");
-  const W = g.clientWidth;
+  const [W] = boxSize(g);
   if (!W || !S.snap) return;
   const H = W, cx = W / 2, cy = H / 2, R = W / 2 - 24;
   g.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -1068,14 +1095,16 @@ function renderScope() {
     kids.push(svg("text", { class: card ? "card" : "", x: cx + (R + 15) * s, y: cy - (R + 15) * c + 3.5, "text-anchor": "middle" },
       card || String(b).padStart(3, "0")));
   }
-  kids.push(svg("circle", { class: "site-pulse", cx, cy, r: 9, style: phase(2400) }),
-    svg("rect", { class: "site", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7 }));
+  kids.push(svg("rect", { class: "site", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7 }));
   // tracks
   let beyond = 0;
+  const onScope = new Set(), pings = [];
   for (const t of shownTracks()) {
     if (t.range_m > maxM) { beyond++; continue; }
     const key = status(t);
     const [px, py] = xyRB(t.range_m, t.bearing_deg);
+    onScope.add(t.id);
+    if (S.scopeSeen && !S.scopeSeen.has(t.id)) pings.push([px, py, COLOR[key]]);  // a new contact
     const grp = svg("g", { class: "blip", "data-id": t.id });
     // where it was over the last minute: about one dot every 8 s, fading with age
     const tr = t.trail || [];
@@ -1106,6 +1135,8 @@ function renderScope() {
     kids.push(grp);
   }
   g.replaceChildren(...kids);
+  S.scopeSeen = onScope;
+  for (const [x, y, color] of pings) burst("scope-fx", "ping", x, y, color, 1300);
   $("scope-note").textContent = `North up, centered on the site. ${beyond ? `${beyond} track${beyond === 1 ? "" : "s"} beyond ${rings[S.scopeIdx][1]}.` : `Every track is inside ${rings[S.scopeIdx][1]}.`}`;
 }
 
@@ -1145,7 +1176,7 @@ function renderTiles() {
 // piles up on the right; the dashed lines are the 10% and 90% status thresholds.
 function renderHist() {
   const g = $("hist");
-  const W = g.clientWidth, H = g.clientHeight;
+  const [W, H] = boxSize(g);
   if (!W) return;
   g.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const ps = shownTracks().filter((t) => t.trust).map((t) => t.trust.p_genuine);
@@ -1179,7 +1210,7 @@ function renderHist() {
 // Message rate: every sensor's messages per second added up, in 5 s steps.
 function renderRate() {
   const g = $("rate");
-  const W = g.clientWidth, H = g.clientHeight;
+  const [W, H] = boxSize(g);
   if (!W) return;
   g.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const vals = totalRate();
@@ -1300,7 +1331,7 @@ function updateBlock(rec) {
     const line = svg("line", {});
     $("blocks").append(div);
     $("leaders").append(line);
-    rec.blk = { div, line, slot: 0, w: 0, h: 0, sig: "" };
+    rec.blk = { div, line, slot: 0, w: 0, h: 0, sig: "", vis: true };
   }
   const b = rec.blk, key = status(t);
   const hot = selected("track", t.id) || S.hover === t.id;
@@ -1311,7 +1342,14 @@ function updateBlock(rec) {
   const climb = (t.vrate_mps || 0) > 1 ? "  ↑" : (t.vrate_mps || 0) < -1 ? "  ↓" : "";
   const l2 = `${fmt("alt", t.alt_m)}  ${fmt("spd", t.speed_mps)}${climb}`;
   const sig = [full, hot, key, name(t), st, l2].join("|");
-  b.div.className = `blk s-${key} ${full ? "full" : "compact"}${hot ? " hot" : ""}`;
+  const cls = `blk s-${key} ${full ? "full" : "compact"}${hot ? " hot" : ""}`;
+  if (b.cls !== cls) {
+    if (b.cls && key === "suspect" && !b.cls.includes("s-suspect")) lockOn(b);  // just turned suspect
+    b.cls = cls;
+    b.div.className = cls;
+    b.line.setAttribute("stroke", COLOR[key]);
+    b.line.setAttribute("stroke-opacity", full ? "0.85" : "0.35");
+  }
   if (sig !== b.sig) {
     b.sig = sig;
     b.w = 0;  // measure again before the next placement
@@ -1323,13 +1361,46 @@ function updateBlock(rec) {
       b.div.replaceChildren(document.createTextNode(name(t)));
     }
   }
-  b.line.setAttribute("stroke", COLOR[key]);
-  b.line.setAttribute("stroke-opacity", full ? "0.85" : "0.35");
+}
+// A "target lock" on a data block: brackets close in on it once, when the trust layer
+// first calls that aircraft a suspected spoof. Only transform and opacity move.
+function lockOn(b) {
+  if (REDUCED_MOTION.matches) return;
+  const fx = el("i", "lock");
+  b.div.append(fx);
+  setTimeout(() => fx.remove(), 1600);
+}
+// One-off effects. They only ever move transform and opacity, so the GPU draws them
+// without the page being laid out or repainted, and they skip themselves for people who
+// ask their system for less motion.
+function burst(layerId, cls, x, y, color, ms) {  // a ring that grows and fades at (x, y)
+  if (REDUCED_MOTION.matches) return;
+  const fx = el("i", cls);
+  fx.style.left = `${x}px`;
+  fx.style.top = `${y}px`;
+  fx.style.color = color;
+  $(layerId).append(fx);
+  setTimeout(() => fx.remove(), ms);
+}
+function flash(target, pseudoElement, ms) {  // a pseudo-element drawn in style.css, played once
+  if (REDUCED_MOTION.matches || !target.animate) return;
+  const frames = {
+    "::before": [{ opacity: 0, transform: "scale(1.03)" }, { opacity: 1, offset: 0.25 }, { opacity: 0, transform: "scale(1)" }],
+    "::after": [{ opacity: 0.9, transform: "translateY(0)" }, { opacity: 0, transform: "translateY(240px)" }],
+  };
+  target.animate(frames[pseudoElement], { duration: ms, easing: "cubic-bezier(.2, .7, .2, 1)", pseudoElement });
 }
 function hideBlock(b) {
-  if (b.div.style.display === "none") return;
+  if (!b.vis) return;
+  b.vis = false;
   b.div.style.display = "none";
   b.line.style.display = "none";
+}
+function showBlock(b) {
+  if (b.vis) return;
+  b.vis = true;
+  b.div.style.display = "";
+  b.line.style.display = "";
 }
 function slotRect(p, s, b) {
   const [sx, sy] = SLOTS[s];
@@ -1356,9 +1427,13 @@ function placeBlocks() {
   }
   const placed = items.map((it) => it.sym);  // symbols are obstacles too
   items.sort((a, c) => a.rec.blk.prio - c.rec.blk.prio);
+  // Measure every block whose text changed first, then place them all: reading a size
+  // between writes made the browser lay the page out again for each one.
+  const unmeasured = items.map((it) => it.rec.blk).filter((b) => !b.w);
+  for (const b of unmeasured) showBlock(b);
+  for (const b of unmeasured) { b.w = b.div.offsetWidth; b.h = b.div.offsetHeight; }
   for (const { rec, p, sym } of items) {
     const b = rec.blk;
-    if (!b.w) { b.div.style.display = ""; b.w = b.div.offsetWidth; b.h = b.div.offsetHeight; }
     let choice = null;
     for (const s of [b.slot, 0, 1, 2, 3]) {
       const r = slotRect(p, s, b);
@@ -1372,16 +1447,23 @@ function placeBlocks() {
     const [slot, r] = choice;
     b.slot = slot;
     placed.push(r);
-    b.div.style.display = "";
-    b.div.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)`;
+    showBlock(b);
+    // Only touch the page when something moved: most frames nothing has, and every
+    // write makes the browser restyle and repaint the labels.
+    const tr = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)`;
+    if (tr !== b.tr) { b.tr = tr; b.div.style.transform = tr; }
     const [sx, sy] = SLOTS[slot];
     const ex = sx > 0 ? r.x : r.x + r.w, ey = sy < 0 ? r.y + r.h : r.y;  // the corner nearest the symbol
     const d = Math.hypot(ex - p.x, ey - p.y) || 1;
-    b.line.setAttribute("x1", (p.x + ((ex - p.x) * 10) / d).toFixed(1));
-    b.line.setAttribute("y1", (p.y + ((ey - p.y) * 10) / d).toFixed(1));
-    b.line.setAttribute("x2", ex.toFixed(1));
-    b.line.setAttribute("y2", ey.toFixed(1));
-    b.line.style.display = "";
+    const x1 = Math.round(p.x + ((ex - p.x) * 10) / d), y1 = Math.round(p.y + ((ey - p.y) * 10) / d);
+    const lk = `${x1} ${y1} ${Math.round(ex)} ${Math.round(ey)}`;
+    if (lk !== b.lk) {
+      b.lk = lk;
+      b.line.setAttribute("x1", x1);
+      b.line.setAttribute("y1", y1);
+      b.line.setAttribute("x2", Math.round(ex));
+      b.line.setAttribute("y2", Math.round(ey));
+    }
   }
 }
 
@@ -1435,11 +1517,15 @@ function onSnapshot(snap) {
   for (const t of snap.tracks) for (const z of t.zones || []) inZone[z] = (inZone[z] || 0) + 1;
   for (const z of S.zoneEnts) {
     const n = inZone[z.name] || 0;
+    const text = `ZONE  ${S.privacy ? "" : z.name.toUpperCase()}${n ? `  ${n} INSIDE` : ""}`;
+    if (z.shownText === text) continue;  // a new material makes Cesium rebuild the polygon
+    z.shownText = text;
     z.fill.polygon.material = Cesium.Color.fromCssColorString(COLOR.zone).withAlpha(n ? 0.2 : 0.07);
-    z.label.label.text = `ZONE  ${S.privacy ? "" : z.name.toUpperCase()}${n ? `  ${n} INSIDE` : ""}`;
+    z.label.label.text = text;
   }
   updateSelectionOverlays();
-  renderAll();
+  renderLive();
+  schedulePanels();
   maybeFetchHistory();
 }
 
@@ -1555,6 +1641,9 @@ function drawRays(bearings) {
 // A drone's Wi-Fi heard by a scanner: a dashed amber ring around that scanner, since
 // Wi-Fi says a drone is within a few hundred meters but not where.
 function drawDroneWifi(list) {
+  const key = JSON.stringify(list.map((d) => [d.sensor_id, d.make]));
+  if (key === S.wifiKey) return;  // re-adding the same entities makes Cesium rebuild them
+  S.wifiKey = key;
   const v = S.viewer;
   for (const e of S.wifiEnts) v.entities.remove(e);
   S.wifiEnts = [];
@@ -1581,6 +1670,10 @@ function drawDroneWifi(list) {
 // (400 m), and with a mic array a line toward where the sound came from.
 const HEARD_RANGE_M = 400;
 function drawHeard(list) {
+  const key = JSON.stringify(list.map((h) => [h.sensor_id, Math.round(h.fundamental_hz),
+    h.bearing_deg == null ? null : Math.round(h.bearing_deg / 2) * 2]));  // 2° steps: no jitter rebuilds
+  if (key === S.heardKey) return;
+  S.heardKey = key;
   const v = S.viewer;
   for (const e of S.heardEnts) v.entities.remove(e);
   S.heardEnts = [];
@@ -1610,6 +1703,7 @@ function drawHeard(list) {
 // ---------- selection and actions ----------
 function select(kind, id, opts = {}) {
   const next = kind ? { kind, id } : null;
+  if (next && !selected(kind, id)) S.acquire = true;  // the inspector brackets close in once it's drawn
   if (!(next && selected(kind, id))) {
     stopFollow();
     S.history = null;
@@ -1699,15 +1793,45 @@ async function setPlayback(change) {
 
 // ---------- panels ----------
 function renderAll() {
+  renderLive();
+  renderEvents();
+  renderOverview();
+}
+
+// What has to be right the moment a snapshot lands: the header, the track table, the
+// open inspector. The heavier panels follow over the next few frames (schedulePanels).
+function renderLive() {
   renderTop();
   renderList();
   renderInspector();
-  renderEvents();
   renderPlayback();
   renderNote();
-  renderOverview();
   // the map frame turns red while anything on screen is a suspected spoof
   $("mapwrap").classList.toggle("alarm", shownTracks().some((t) => status(t) === "suspect"));
+}
+
+// The event log and the overview panels, one step per task. Doing them all at once took
+// about 15 ms, long enough to drop a frame twice a second; between tasks the browser can
+// draw a frame. (A message channel, not requestAnimationFrame or setTimeout, because
+// those slow to once a second in a background window and the panels would lag.)
+const PANEL_STEPS = [
+  () => renderEvents(),
+  () => overviewShown() && renderScope(),
+  () => overviewShown() && (renderTiles(), renderHist()),
+  () => overviewShown() && (renderProfile(), renderRate(), renderSensorRows()),
+];
+const overviewShown = () => !!(S.snap && S.site && !$("overview").hidden);
+let panelStep = -1;  // -1: nothing queued
+const panelChannel = new MessageChannel();
+panelChannel.port1.onmessage = () => {
+  PANEL_STEPS[panelStep++]();
+  if (panelStep < PANEL_STEPS.length) panelChannel.port2.postMessage(0);
+  else panelStep = -1;
+};
+function schedulePanels() {
+  const queued = panelStep >= 0;
+  panelStep = 0;  // a newer snapshot starts the round again
+  if (!queued) panelChannel.port2.postMessage(0);
 }
 
 function renderTop() {
@@ -1725,6 +1849,8 @@ function renderTop() {
   renderFusionSpark();
   const suspects = shownTracks().filter((t) => status(t) === "suspect").length;
   $("alerts").classList.toggle("hot", suspects > 0);
+  if (S.lastSuspects != null && suspects > S.lastSuspects) flash($("alerts"), "::before", 900);
+  S.lastSuspects = suspects;
   $("alert-n").textContent = suspects;
   $("alert-sub").textContent = suspects ? (suspects === 1 ? "suspect" : "suspects") : "clear";
   const chips = (snap.sensors || []).map((s) => {
@@ -1841,6 +1967,11 @@ function renderNote() {
 function renderInspector() {
   const box = $("inspector");
   if (!S.sel || !S.snap) { box.replaceChildren(); return; }
+  if (S.acquire && !box.hidden) {
+    S.acquire = false;
+    flash(box, "::before", 650);
+    flash(box, "::after", 650);
+  }
   if (S.sel.kind === "track") {
     const t = S.snap.tracks.find((x) => x.id === S.sel.id);
     if (t) box.replaceChildren(...trackInspector(t));
@@ -2130,9 +2261,20 @@ function chart({ key, points, yMin, yMax, ticks, refs = [], fmtY, readoutUnit = 
 function renderEvents() {
   const alerts = S.snap ? S.snap.alerts.filter(alertShown) : [];
   const label = Object.fromEntries(EVENT_KINDS);
-  const rows = alerts.map((a) => {
-    const go = (a.track_id && S.tracks.has(a.track_id)) || (a.kind === "unidentified" && sensorById(a.sensor_id));
-    const li = el("li", `evt e-${a.kind}${go ? " go" : ""}`);
+  const canGo = (a) => !!((a.track_id && S.tracks.has(a.track_id)) || (a.kind === "unidentified" && sensorById(a.sensor_id)));
+  // rebuilding 200 rows each snapshot was most of this panel's cost: only when they change
+  const key = `${S.privacy}|${alerts.length}|${alerts.length ? alerts[0].ts : 0}|${alerts.map((a) => (canGo(a) ? 1 : 0)).join("")}`;
+  if (key === S.eventsKey) {
+    renderTimeline();
+    return;
+  }
+  S.eventsKey = key;
+  const newer = S.eventsNewest;  // undefined on the first draw: nothing animates then
+  S.eventsNewest = alerts.length ? alerts[0].ts : newer;
+  const rows = alerts.map((a, i) => {
+    const go = canGo(a);
+    const fresh = newer != null && a.ts > newer && i < 6;
+    const li = el("li", `evt e-${a.kind}${go ? " go" : ""}${fresh ? " new" : ""}`);
     li.dataset.kind = a.kind;
     if (a.track_id) li.dataset.track = a.track_id;
     if (a.sensor_id) li.dataset.sensor = a.sensor_id;
@@ -2145,6 +2287,19 @@ function renderEvents() {
   $("event-count").textContent = rows.length ? `${rows.length} kept` : "";
   $("event-empty").hidden = rows.length > 0;
   renderTimeline();
+}
+
+// A soft glow that keeps pulsing at the live end of each open spoof episode. It sits in an
+// HTML layer over the SVG, so the pulse is a GPU transform and survives the SVG being
+// redrawn; the same elements are moved, not remade, each redraw.
+function syncGlows(points) {
+  const layer = $("tl-fx");
+  while (layer.children.length > points.length) layer.lastChild.remove();
+  while (layer.children.length < points.length) layer.append(el("i", "glow"));
+  points.forEach(([x, y], i) => {
+    const tr = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    if (layer.children[i].style.transform !== tr) layer.children[i].style.transform = tr;
+  });
 }
 
 // The last 15 minutes of data time, in two parts.
@@ -2185,7 +2340,7 @@ function spoofEpisodes(alerts, now) {
 function renderTimeline() {
   const g = $("tl");
   if (!S.snap) return;
-  const W = g.clientWidth, H = g.clientHeight;
+  const [W, H] = boxSize(g);
   if (!W || !H) return;
   g.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const L = 96, R = 12, B = 17, T = 4;
@@ -2260,6 +2415,7 @@ function renderTimeline() {
   // spoof alerts as bars, stacked into rows when they overlap
   const rowsEnd = [];
   const rowH = Math.max(3, Math.min(6, laneH / 3 - 1));
+  const glows = [];  // open spoof episodes: a glow that pulses, drawn over the SVG
   for (const ep of spoofEpisodes(alerts, now)) {
     const xs = x(ep.a.ts), xe = ep.end != null ? x(ep.end) : xs;
     let row = rowsEnd.findIndex((end) => end < xs - 2);
@@ -2269,7 +2425,10 @@ function renderTimeline() {
     const y = yc("spoof_suspected") - laneH / 2 + 2 + row * (rowH + 1.5);
     const grp = svg("g", { class: `ep${ep.open ? " open" : ""}` });
     if (xe - xs > 1) grp.append(svg("rect", { class: "bar", x: xs, y, width: xe - xs, height: rowH }));
-    if (ep.open) grp.append(svg("circle", { class: "pulse", cx: xe, cy: y + rowH / 2, r: 3, style: phase(1200) }));
+    if (ep.open) {
+      grp.append(svg("circle", { class: "pulse", cx: xe, cy: y + rowH / 2, r: 3 }));
+      glows.push([xe, y + rowH / 2]);
+    }
     if (xe - xs > 46) grp.append(svg("text", { class: "ep-name", x: xs + 4, y: y + rowH - 0.5 }, ep.name));
     hover(grp, () => [el("b", null, `${ep.name}  `), document.createTextNode(ep.end == null
       ? `flagged at ${fmtTime(ep.a.ts)}Z; no longer in view`
@@ -2301,12 +2460,12 @@ function renderTimeline() {
     svg("line", { y1: T, y2: H - B }), svg("text", { y: T + 9 }));
   kids.push(cross);
   g.replaceChildren(...kids);
+  syncGlows(glows);
   S.tlScale = { L, R, W, x0 };
   if (S.tlMouse != null) moveTimelineCross(S.tlMouse);
 }
 // Charts are redrawn twice a second, which would restart a looping CSS animation each
 // time. Starting it part-way through, by the clock, keeps it running smoothly.
-const phase = (periodMs) => `animation-delay: -${Math.round(performance.now() % periodMs)}ms`;
 const fmtDur = (ms) => {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;

@@ -123,6 +123,8 @@
           <div class="scope-wrap">
             <svg id="scope" role="img" aria-label="Every track by range and bearing from the site, north up"></svg>
             <i class="sweep" aria-hidden="true"></i>
+            <i class="site-ping" aria-hidden="true"></i>
+            <div id="scope-fx" class="fx" aria-hidden="true"></div>
           </div>
           <p id="scope-note" class="foot"></p>
         </section>
@@ -161,7 +163,10 @@
     </section>
     <section class="box timeline">
       <div class="phead"><h2>Event timeline</h2><i class="ticks"></i><span class="hint">last 15 minutes</span></div>
-      <svg id="tl" role="img" aria-label="Events over the last 15 minutes"></svg>
+      <div class="tl-wrap">
+        <svg id="tl" role="img" aria-label="Events over the last 15 minutes"></svg>
+        <div id="tl-fx" class="fx" aria-hidden="true"></div>
+      </div>
     </section>
     <section class="box log">
       <div class="phead"><h2>Event log</h2><i class="ticks"></i><span id="event-count" class="hint"></span></div>

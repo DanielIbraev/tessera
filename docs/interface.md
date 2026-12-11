@@ -31,6 +31,21 @@ grey 3D buildings load only once the camera has landed.
 | Fly-in HUD | while the map engine loads, "Loading map engine"; then the number of sensors and sensor types in the site config, the point under the reticle and the camera height, live | nothing. Ends with "Site acquired" and a ping at the site. The coordinates read "position hidden" in privacy mode |
 | Skip button | nothing | ends the sequence and jumps to the site view (also Esc). Dragging or scrolling the map during the fly-in also stops it where it is |
 
+## Effects while running
+
+Short effects, each set off by a change in the data, never on a loop of its own (apart
+from the scope's sweep and site pulse). Like the start-up sequence they move only
+transform and opacity and are off when the system asks for reduced motion.
+
+| Effect | Set off by |
+| --- | --- |
+| Contact ping | a track that wasn't on the scope a moment ago appears on it: a ring in its status color opens where it appeared. Changing range or units doesn't count |
+| Target lock | a track turns Suspect: corner brackets close in on its data block, flicker once and fade |
+| Alert blink | the Suspect count in the top bar goes up: a red frame flashes over the segment |
+| Inspector acquire | a new track or sensor is selected: the inspector's frame glows and one scan line runs down it |
+| New event row | a new alert reaches the event log: the row slides in with a short highlight (only rows that arrived since the last update, never on page load) |
+| Live spoof glow | an open spoof episode on the event timeline pulses at its live end |
+
 ## Top bar
 
 | Element | What drives it | What it does |
