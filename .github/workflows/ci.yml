@@ -34,7 +34,7 @@ jobs:
       - name: The trust results in docs/ are reproducible
         run: |
           python -m server.trust.evaluate --seeds 5 --out /tmp/eval --no-plots
-          cmp /tmp/eval/results.json docs/results/results.json
+          python scripts/same_results.py /tmp/eval/results.json docs/results/results.json
 
   pi:
     # The Pis run Raspberry Pi OS Bookworm (Python 3.11) with only paho-mqtt and numpy:
