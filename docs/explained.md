@@ -99,6 +99,11 @@ flagged about 19 seconds after it appears.
 
 ## What you see on screen
 
+When the page opens, the panels power on one after another and the map flies from the
+whole Earth down to the site the sensors watch, the origin in `config/site.json`. Once the
+Raspberry Pis are on campus and that file has campus coordinates, it lands on campus. It
+takes about five seconds; Esc or the Skip button ends it early.
+
 The screen is one dark console in three columns with a strip along the bottom. Color only
 ever means status: teal is trusted, amber is still checking, red is a suspected fake, gray
 means the thing has no ID. Every element is either live data or a button that does

@@ -38,8 +38,10 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
   Pis run Bookworm (Python 3.11): keep nodes/ and what it imports 3.11-compatible.
 - server/api: FastAPI, pushes tracks to the browser over a WebSocket
 - server/playback.py: pausable data clock for sim/replay (POST /api/playback)
-- web: the console (CesiumJS map, track list, inspector, event timeline). Every element
-  must be driven by data or do something; docs/interface.md lists them. Keep it in step.
+- web: the console (CesiumJS map, track list, inspector, event timeline; intro.js is the
+  start-up animation). The server stamps the page's file links with a version so browsers
+  never mix old and new files. Every element must be driven by data or do something;
+  docs/interface.md lists them. Keep it in step.
 - docs/brand: the logo (four tiles as a diamond, top one hollow) and wordmark
 - config/site.json (gitignored; template site.example.json): origin, sensor positions,
   geofences. config/camera_calibration.json and rssi_model.json are written by the CLI.

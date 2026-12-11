@@ -492,7 +492,8 @@ function setSite(site) {
   $("mode").className = `val ${site.mode}`;
   const o = site.origin;
   S.groundHeight = v.terrainProvider instanceof Cesium.EllipsoidTerrainProvider ? 0 : o.alt_m;
-  homeView(0);
+  // intro.js: from the whole Earth down to the site (an old cached page may lack it)
+  if (typeof introFly === "function") introFly(); else homeView(0);
   const atGround = (pts) => Cesium.Cartesian3.fromDegreesArrayHeights(pts.flatMap(([lo, la]) => [lo, la, S.groundHeight]));
 
   for (const g of site.geofences || []) {
@@ -552,13 +553,17 @@ function setSite(site) {
   updateScale();
 }
 
-function homeView(duration) {
+// The default view: wide enough to see the outer range ring and most traffic around the
+// site. In 3D the camera sits 60 km up and 34 km south, tilted 60 degrees down, which
+// puts the site in the middle of the screen.
+function homeTarget() {
   const o = S.site.origin;
-  const c = S.viewer.camera;
-  // wide enough to see the outer range ring and most traffic around the site
-  if (is2D()) c.flyTo({ destination: Cesium.Cartesian3.fromDegrees(o.lon, o.lat, 140000), duration });
-  else c.flyTo({ destination: Cesium.Cartesian3.fromDegrees(o.lon, o.lat - 0.31, 60000),
-    orientation: { heading: 0, pitch: rad(-60), roll: 0 }, duration });
+  if (is2D()) return { destination: Cesium.Cartesian3.fromDegrees(o.lon, o.lat, 140000) };
+  return { destination: Cesium.Cartesian3.fromDegrees(o.lon, o.lat - 0.31, 60000),
+    orientation: { heading: 0, pitch: rad(-60), roll: 0 } };
+}
+function homeView(duration) {
+  S.viewer.camera.flyTo({ ...homeTarget(), duration });
 }
 
 // Turn the map to north-up around whatever is in the middle of the screen.
@@ -2043,10 +2048,21 @@ function setupCollapse() {
   }
 }
 setupCollapse();
+if (typeof bootPanels === "function") bootPanels();  // intro.js: the panels power on in turn
 
-init().catch((e) => {
+init().then(() => {
+  sessionStorage.removeItem("tessera.refetched");
+  if (location.search.includes("fresh=")) history.replaceState(null, "", location.pathname);
+}).catch((e) => {
   console.error(e);
+  // A browser that kept an older copy of index.html runs this newer script against it
+  // and finds a button missing. Fetch a fresh copy of the page once before giving up.
+  if (!sessionStorage.getItem("tessera.refetched")) {
+    sessionStorage.setItem("tessera.refetched", "1");
+    location.replace(`/?fresh=${Date.now()}`);
+    return;
+  }
   const note = $("map-note");
   note.hidden = false;
-  note.textContent = `The map failed to start: ${e.message}`;
+  note.textContent = `The map failed to start: ${e.message}. Try a hard reload (Cmd+Shift+R).`;
 });

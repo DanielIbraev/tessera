@@ -1,4 +1,5 @@
 import json
+import re
 
 from fastapi.testclient import TestClient
 
@@ -22,6 +23,15 @@ def test_page_and_config():
     cfg = client.get("/api/config").json()
     assert cfg["mode"] == "replay" and cfg["has_answer_key"] is False
     assert cfg["site"]["origin"]["lat"] == 42.1
+
+
+def test_page_stamps_its_files_so_browsers_never_mix_versions():
+    client, _ = make_client()
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    for name in ("style.css", "intro.js", "app.js"):
+        assert re.search(rf'/static/{name}\?v=\d+"', page.text), name
+    assert client.get("/static/intro.js").headers["cache-control"] == "no-cache"
 
 
 def test_websocket_sends_site_then_latest_snapshot():

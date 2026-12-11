@@ -16,6 +16,18 @@ so it never rests on color alone:
 | Suspect | P under 10%, or the trust engine raised an alert | chevron inside a diamond |
 | No ID | no broadcast ID, so nothing to check (camera-only or anonymous) | chevron inside a circle |
 
+## Start-up sequence (web/intro.js)
+
+About five seconds of decoration each time the page opens, then gone. It's skipped
+entirely when the system asks for reduced motion.
+
+| Element | Driven by | What using it does |
+| --- | --- | --- |
+| Panel power-on | the panels' order on screen | nothing. Each panel opens from a thin bright line, a scan line sweeps it, its corner brackets glow, and its title decodes from random characters |
+| Fly-in | the site origin from the site config | nothing. The map starts on the whole Earth and flies down to the site the sensors watch |
+| Fly-in HUD | the number of sensors and sensor types in the site config, the point under the reticle and the camera height, live | nothing. Ends with "Site acquired" and a ping at the site. The coordinates read "position hidden" in privacy mode |
+| Skip button | nothing | ends the sequence and jumps to the site view (also Esc). Dragging or scrolling the map during the fly-in also stops it where it is |
+
 ## Top bar
 
 | Element | What drives it | What it does |
@@ -131,7 +143,7 @@ For a sensor:
 | --- | --- |
 | `/` | focus search |
 | ↑ / ↓ | select the previous or next track in the list |
-| Esc | clear the search text, then close the layers menu, then clear the selection |
+| Esc | skip the start-up sequence; otherwise clear the search text, then close the layers menu, then clear the selection |
 | Space | pause or resume playback |
 | `P` | privacy mode on or off |
 | `+` / `-` | zoom the map in or out |

@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from server.ingest.sample import SENSITIVE
@@ -52,7 +53,14 @@ def create_app(state: AppState, lifespan=None) -> FastAPI:
 
     @app.get("/")
     def index():
-        return FileResponse(WEB / "index.html")
+        # Stamp each local file with its last-change time (app.js?v=...). A browser that
+        # holds an older copy then fetches the new one, instead of mixing an old page with
+        # a new script, which is how a missing button can crash the start-up.
+        def stamp(m):
+            f = WEB / m.group(1)
+            return f'/static/{m.group(1)}?v={int(f.stat().st_mtime)}"' if f.is_file() else m.group(0)
+        html = re.sub(r'/static/([\w.-]+)"', stamp, (WEB / "index.html").read_text())
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/config")
     def config():
