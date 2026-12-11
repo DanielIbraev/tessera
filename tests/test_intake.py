@@ -175,6 +175,17 @@ def test_gate_measures_each_sensors_clock():
     assert 0.8 > CLOCK_WARN_S > 0.03
 
 
+def test_no_clock_verdict_for_recordings_and_the_simulator():
+    # Their message times are data time, which the playback clock may be catching up to:
+    # a sensor must not look 20 s slow just because the sim started fast-forwarding.
+    gate = Gate(check_clock=False)
+    for i in range(20):
+        assert gate.check(adsb(ts=NOW - 25_000 + i * 1000), NOW + i * 1000) is None
+    s = gate.summary()["sensors"]["adsb-1"]
+    assert s["accepted"] == 20
+    assert s["clock_offset_s"] is None and s["clock_ok"] is None
+
+
 def test_refusals_become_one_alert_per_sensor_and_reason():
     gate = Gate({"adsb-1": KEY})
     for i in range(5):

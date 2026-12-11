@@ -150,7 +150,7 @@ For a sensor:
 | Receiver only | aircraft heard right now, whether the signal-strength check is on, and a note when the data comes from a public feed instead of our own antenna |
 | Remote ID only | drones heard right now, and the snapshot's `drone_wifi`: each drone Wi-Fi network this scanner heard in the last minute, with its make, signal and how long ago |
 | Microphone only | "Listening": whether this microphone hears a drone (snapshot `heard`), and if so the rotor tone in Hz, how many overtones stood out, confidence, direction (or "needs a mic array") and how long it has been heard |
-| Intake | snapshot `intake.sensors[id]` (server/ingest/gate.py): messages accepted, messages refused by reason (broke the message contract, not signed, no key, bad signature, replayed copy, timestamp far off), this sensor's clock offset from the server in ms and its jitter, a warning when the clock is more than 0.5 s off, and the last refused message's problem |
+| Intake | snapshot `intake.sensors[id]` (server/ingest/gate.py): messages accepted, messages refused by reason (broke the message contract, not signed, no key, bad signature, replayed copy, timestamp far off), this sensor's clock offset from the server in ms and its jitter (live only: in a replay or the simulator it reads "checked live only"), a warning when the clock is more than 0.5 s off, and the last refused message's problem |
 | Review | as for a track, for alerts with no track that are about this sensor (unknown objects, drone Wi-Fi, a rotor heard, refused messages) |
 
 ## Bottom strip

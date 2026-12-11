@@ -2291,7 +2291,7 @@ function intakeSection(i) {
   const sect = section("Intake", signed ? "signed" : "contract checked", kv([
     ["Accepted", fmtNum(i.accepted)],
     ...refused.map(([r, n]) => [REFUSAL[r] || r, fmtNum(n), "Refused, never reached the tracker"]),
-    ["Clock offset", i.clock_offset_s == null ? "measuring" : `${i.clock_offset_s >= 0 ? "+" : ""}${fmtNum(i.clock_offset_s * 1000, 0)} ms`,
+    ["Clock offset", i.clock_offset_s == null ? (S.snap.mode === "live" ? "measuring" : "checked live only") : `${i.clock_offset_s >= 0 ? "+" : ""}${fmtNum(i.clock_offset_s * 1000, 0)} ms`,
       "This sensor's timestamps minus the time the server received them (network delay makes it a little negative)"],
     ["Clock jitter", i.clock_spread_s == null ? null : `±${fmtNum(i.clock_spread_s * 1000, 0)} ms`],
   ], "kv list"));

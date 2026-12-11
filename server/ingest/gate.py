@@ -75,9 +75,11 @@ class Gate:
                 reason = "bad signature"
             elif msg["sig"] in self._seen:
                 reason = "replayed"
-        if reason is None and isinstance(msg.get("ts"), int):
+        # Clocks are only judged live. In a recording or the simulator, message times
+        # are data time, which the playback clock can be catching up to.
+        if reason is None and self.check_clock and isinstance(msg.get("ts"), int):
             offset = msg["ts"] / 1000.0 - now
-            if self.check_clock and abs(offset) > MAX_OFFSET_S:
+            if abs(offset) > MAX_OFFSET_S:
                 reason, detail = "clock", f"{offset:+.0f} s from the server's clock"
             else:
                 st.offsets.append(offset)
