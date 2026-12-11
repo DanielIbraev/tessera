@@ -316,6 +316,30 @@ ADS-B position by their timestamps, so a Pi whose clock is one second off puts a
 when it arrived; a sensor more than half a second off gets an orange outline and a
 note saying to check its time sync.
 
+## Testing it against a smarter attacker
+
+The first spoofs were made by the same person who wrote the checks, which is like
+grading your own exam. So there are now three attackers who know every check and fake
+everything a single transmitter can: one shadows a real plane and slowly drifts away
+from it, one invents a plane whose every number looks right and turns its power up and
+down so the signal strength matches the distance it claims, and one replays a real
+flight recorded minutes earlier. The honest result
+([docs/results/adaptive.md](results/adaptive.md)): out of the camera's view they are
+almost never caught, and in view the camera catches some. The movement and altitude
+checks can't see them at all, and the faked signal strength even helps them. What would
+close the gap is evidence one transmitter can't fake: the camera given its own alarm,
+or a second receiver that times when each signal arrives and so finds where it really
+comes from.
+
+## Flying a real test
+
+`python -m server.trust.field_eval` scores a recording against a drone's own GPS flight
+log: how far the map's track was from where the drone really was, how long it took to
+appear, how often it dropped out, whether the trust layer wrongly called it a spoof, and
+for each sensor how often it saw the drone and how accurate it was.
+[docs/field-test.md](field-test.md) is the plan for the day: your own drone, within the
+rules, flying a fixed pattern past every sensor.
+
 ## Who decided what
 
 An alert is a question for a person: is this a spoof or not? The inspector has a Review

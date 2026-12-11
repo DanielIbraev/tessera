@@ -47,6 +47,11 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
   lines over USB, and "wifi_drone" lines for beacons from a drone's own Wi-Fi network),
   odid.py (ASTM F3411 decoder), bridge.py (serial to MQTT). The sim adds
   four drones (server/trust/sim_drones.py), one of them a fake broadcast.
+- server/trust/evaluate.py --adaptive: attackers who know the checks (sim.ADAPTIVE_KINDS:
+  shadow_drift, consistent, replay), results in docs/results/adaptive.md. Off by default
+  so the default results don't move.
+- server/trust/field_eval.py: scores a recording against a drone's GPS flight log
+  (docs/field-test.md is the day's plan).
 - server/trust/real_eval.py: false alerts per 100 track-hours on a real recording
   (docs/results/real-traffic.md). server/bench_test.py: live PASS/FAIL per sensor;
   check_detection() is the message rules in code, so update it and
