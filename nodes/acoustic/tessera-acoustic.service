@@ -1,0 +1,26 @@
+# systemd unit for the acoustic node. Install on the Pi with the microphone with:
+#   cp nodes/acoustic/acoustic.example.json nodes/acoustic/acoustic.json   # then edit it
+#   sudo cp nodes/acoustic/tessera-acoustic.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now tessera-acoustic
+# Logs: journalctl -u tessera-acoustic -f
+
+[Unit]
+Description=Tessera acoustic node (microphone -> drone sound detections on MQTT)
+Wants=network-online.target
+After=network-online.target sound.target
+
+[Service]
+User=pi
+# arecord needs the audio group to open the microphone
+SupplementaryGroups=audio
+WorkingDirectory=/home/pi/tessera
+# MQTT_HOST, MQTT_PORT, MQTT_USER, MQTT_PASSWORD come from here. Never commit .env.
+EnvironmentFile=/home/pi/tessera/.env
+# -u: print logs straight away instead of buffering them.
+ExecStart=/home/pi/tessera/.venv/bin/python -u -m nodes.acoustic.listen --config nodes/acoustic/acoustic.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -9,8 +9,9 @@ only: nothing here ever transmits on the aircraft or drone frequencies.
 | ADS-B | FlightAware Pro Stick Plus + 1090 MHz antenna | `nodes/adsb/bridge.py` | `tessera/detections/adsb` |
 | Camera | Raspberry Pi AI Camera (Sony IMX500) | `nodes/camera/detect.py` | `tessera/detections/camera` |
 | Remote ID | ESP32-S3 on USB to a Pi (firmware in `nodes/remoteid/firmware`) | `nodes/remoteid/bridge.py` | `tessera/detections/remoteid` |
+| Microphone | INMP441 I2S mic on the Remote ID Pi's pins (or a USB mic or mic array) | `nodes/acoustic/listen.py` | `tessera/detections/acoustic` |
 
-`scripts/pi/setup_node.sh adsb|camera|remoteid` does the steps below for you, and
+`scripts/pi/setup_node.sh adsb|camera|remoteid|acoustic` does the steps below for you, and
 [docs/first-day.md](../docs/first-day.md) is the checklist for the day the parts arrive.
 
 ## Before you mount anything
@@ -20,6 +21,10 @@ only: nothing here ever transmits on the aircraft or drone frequencies.
   device on the campus network.
 - The camera only ever publishes bearings for airplane, bird and kite detections. It
   never saves or sends pictures, drops every "person" detection, and has no microphone.
+- The microphone node never saves or sends audio. Each second becomes a few numbers
+  (loudness, and for a drone its rotor pitch and direction), then the sound is dropped.
+  A microphone near where people talk still worries people, so ask before mounting it,
+  and say plainly what it does and doesn't keep.
 
 ## Steps for both Pis
 
@@ -124,6 +129,32 @@ only: nothing here ever transmits on the aircraft or drone frequencies.
    sudo systemctl daemon-reload
    sudo systemctl enable --now tessera-camera
    journalctl -u tessera-camera -f
+   ```
+
+## Microphone (on the Remote ID Pi)
+
+1. With the Pi off, wire the INMP441: VDD to pin 1 (3.3 V), GND to pin 6, L/R to pin 9
+   (ground), SCK to pin 12 (GPIO 18), WS to pin 35 (GPIO 19), SD to pin 38 (GPIO 20).
+   Keep the wires under 30 cm.
+2. Switch on I2S and the sound card driver that comes with Raspberry Pi OS, then reboot:
+   ```
+   echo 'dtparam=i2s=on' | sudo tee -a /boot/firmware/config.txt
+   echo 'dtoverlay=googlevoicehat-soundcard' | sudo tee -a /boot/firmware/config.txt
+   sudo reboot
+   ```
+   `arecord -l` should then list a card. A USB microphone needs neither step.
+3. `sudo apt install alsa-utils python3-numpy`, then
+   `cp nodes/acoustic/acoustic.example.json nodes/acoustic/acoustic.json`. Its `_note`
+   says what to change for a USB mic or a 4-mic array (which also gives direction).
+4. Try it: `.venv/bin/python -m nodes.acoustic.listen --config nodes/acoustic/acoustic.json --no-mqtt`.
+   One line a second; play a drone video's sound next to the mic and they turn to
+   `"drone": true`.
+5. Install the service:
+   ```
+   sudo cp nodes/acoustic/tessera-acoustic.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now tessera-acoustic
+   journalctl -u tessera-acoustic -f
    ```
 
 ## Checking from the laptop

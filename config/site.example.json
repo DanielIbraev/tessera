@@ -5,7 +5,8 @@
     {"id": "adsb-1", "type": "adsb", "label": "ADS-B receiver (Pi 1)", "lat": 42.10, "lon": -72.56, "alt_m": 75},
     {"id": "cam-1", "type": "camera", "label": "AI camera (Pi 2)", "lat": 42.10, "lon": -72.56, "alt_m": 75,
      "heading_deg": 207.0, "tilt_deg": 32.5, "roll_deg": 0.0, "hfov_deg": 68.6, "width": 1280, "height": 960},
-    {"id": "rid-1", "type": "remoteid", "label": "Remote ID scanner (ESP32)", "lat": 42.10, "lon": -72.56, "alt_m": 75}
+    {"id": "rid-1", "type": "remoteid", "label": "Remote ID scanner (ESP32)", "lat": 42.10, "lon": -72.56, "alt_m": 75},
+    {"id": "mic-1", "type": "acoustic", "label": "Microphone (on the Remote ID Pi)", "lat": 42.10, "lon": -72.56, "alt_m": 75}
   ],
   "geofences": [
     {"name": "Athletic fields (placeholder)",

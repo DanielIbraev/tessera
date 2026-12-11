@@ -15,6 +15,9 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
   - nodes/camera: Pi Zero 2 W + Raspberry Pi AI Camera (IMX500), on-sensor detection,
     plus motion.py (sky motion detection: small moving dots, label "motion", numpy only)
   - nodes/remoteid: ESP32-S3 scanning drone Remote ID (BLE + WiFi)
+  - nodes/acoustic: INMP441 microphone on the Remote ID Pi. rotor.py finds a rotor's
+    harmonic comb (and with a mic array its direction, GCC-PHAT); listen.py reads
+    arecord and publishes. Never saves or sends audio, only numbers
 - server/ingest: adsb_feed.py (free public feed, until the Pis arrive), to_db.py
   (MQTT to TimescaleDB, schema.sql), sample.py (scrub a recording before publishing)
 - server/fusion: tracker.py (numpy Kalman filter per track + Hungarian assignment with
@@ -37,7 +40,7 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
   (docs/results/real-traffic.md). server/bench_test.py: live PASS/FAIL per sensor;
   check_detection() is the message rules in code, so update it and
   tests/test_bench_test.py when the rules change.
-- scripts/pi/setup_node.sh ROLE (adsb|camera|remoteid): idempotent Pi setup; never
+- scripts/pi/setup_node.sh ROLE (adsb|camera|remoteid|acoustic): idempotent Pi setup; never
   installs third-party GitHub software. docs/first-day.md is the hardware-day checklist.
   Pis run Bookworm (Python 3.11): keep nodes/ and what it imports 3.11-compatible.
 - server/api: FastAPI, pushes tracks to the browser over a WebSocket
@@ -55,7 +58,7 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
 ## Message rules
 - Topics: tessera/detections/<sensor_type>, tessera/tracks, tessera/alerts
 - Every detection is JSON with: sensor_id, sensor_type, ts (UTC, epoch ms), kind
-  ("position", "bearings" or "presence"), plus optional id_hint (ICAO hex or Remote ID)
+  ("position", "bearings", "presence" or "sound"), plus optional id_hint (ICAO hex or Remote ID)
   and confidence (0-1)
 - kind "position": lat, lon, alt_m (meters above the WGS84 ellipsoid)
 - kind "bearings": one message per camera frame, sent even when empty (an empty frame
@@ -65,6 +68,10 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
 - kind "presence" (Remote ID scanner only): a drone's own Wi-Fi network was heard, which
   says it's near but not where. id_hint "wifi-<address>", make (which rule matched), and
   rssi_dbm. No lat/lon/alt, and never the network name.
+- kind "sound" (sensor_type "acoustic"): one message a second, sent even in silence:
+  drone (true/false) and level_db (dBFS). When drone is true also confidence,
+  fundamental_hz and harmonics, and bearing_deg with a mic array. No position, and
+  never audio or a spectrum.
 - Public-feed detections use sensor_id "net-<provider>" and carry no rssi_dbfs (it's
   someone else's receiver)
 - ADS-B detections also carry, when readsb reports them: rssi_dbfs, alt_baro_m,

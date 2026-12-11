@@ -4,6 +4,7 @@
 #   bash setup_node.sh adsb        # Pi + FlightAware Pro Stick Plus
 #   bash setup_node.sh camera      # Pi + Raspberry Pi AI Camera
 #   bash setup_node.sh remoteid    # Pi + ESP32-S3 plugged into its USB port
+#   bash setup_node.sh acoustic    # a microphone, usually on the remoteid Pi as well
 #
 # Run it as the user "pi", not with sudo (it calls sudo itself where it has to). The
 # service files assume user pi and /home/pi/tessera.
@@ -30,7 +31,7 @@ info() { echo "    $*"; }
 warn() { echo "  ! $*"; }
 
 usage() {
-  echo "usage: bash setup_node.sh adsb|camera|remoteid" >&2
+  echo "usage: bash setup_node.sh adsb|camera|remoteid|acoustic" >&2
   exit 2
 }
 
@@ -105,6 +106,36 @@ setup_remoteid() {
 }
 
 
+setup_acoustic() {
+  step "Acoustic config in nodes/acoustic/acoustic.json"
+  if [ -f nodes/acoustic/acoustic.json ]; then
+    info "already there; leaving it alone"
+  else
+    cp nodes/acoustic/acoustic.example.json nodes/acoustic/acoustic.json
+    info "copied from acoustic.example.json (set up for one INMP441 on the GPIO pins)"
+  fi
+
+  step "Microphone"
+  if arecord -l 2>/dev/null | grep -q '^card'; then
+    info "found a recording device:"
+    arecord -l | grep '^card' | sed 's/^/      /'
+  else
+    # An I2S microphone (INMP441) on the GPIO pins needs the I2S bus switched on and a
+    # sound card driver. Both come with Raspberry Pi OS; nothing is downloaded.
+    local cfg=/boot/firmware/config.txt
+    [ -f "$cfg" ] || cfg=/boot/config.txt
+    if grep -q '^dtoverlay=googlevoicehat-soundcard' "$cfg"; then
+      warn "the I2S overlay is on but no microphone shows up: check the wiring (docs/first-day.md)"
+    else
+      echo 'dtparam=i2s=on' | sudo tee -a "$cfg" >/dev/null
+      echo 'dtoverlay=googlevoicehat-soundcard' | sudo tee -a "$cfg" >/dev/null
+      info "switched on the I2S microphone in $cfg; it shows up after a reboot"
+      need_reboot=yes
+    fi
+  fi
+}
+
+
 # ---- next steps, printed at the end ---------------------------------------------------
 
 print_next_steps() {
@@ -147,6 +178,14 @@ print_next_steps() {
       info "    sudo systemctl stop $unit     # only one program can read the port"
       info "    cd $REPO_DIR && .venv/bin/python -m nodes.remoteid.bridge --port /dev/ttyACM0 --no-mqtt"
       ;;
+    acoustic)
+      info "- Check the microphone is there: arecord -l"
+      info "- Try the node by hand, printing instead of publishing (Ctrl+C to stop):"
+      info "    sudo systemctl stop $unit     # only one program can use the mic"
+      info "    cd $REPO_DIR && .venv/bin/python -m nodes.acoustic.listen --config nodes/acoustic/acoustic.json --no-mqtt"
+      info "  It prints a line a second. Play a drone video's sound from your phone next to"
+      info "  the mic: after two seconds the lines say \"drone\": true."
+      ;;
   esac
 
   info "- Start (or restart) the service and watch its log:"
@@ -164,7 +203,7 @@ print_next_steps() {
 main() {
   local role="${1:-}"
   case "$role" in
-    adsb|camera|remoteid) ;;
+    adsb|camera|remoteid|acoustic) ;;
     *) usage ;;
   esac
   local unit="tessera-$role.service"
@@ -190,6 +229,8 @@ main() {
     camera)   apt_packages+=(imx500-all python3-picamera2 python3-numpy) ;;
     # Nothing extra: the bridge reads the serial port with Python's standard library.
     remoteid) ;;
+    # alsa-utils: arecord, which hands the node the microphone's samples.
+    acoustic) apt_packages+=(alsa-utils python3-numpy) ;;
   esac
 
   # The AI Camera firmware only loads after a reboot, so note if this is its first install.
@@ -259,6 +300,7 @@ EOF
     adsb)     setup_adsb ;;
     camera)   setup_camera ;;
     remoteid) setup_remoteid ;;
+    acoustic) setup_acoustic ;;
   esac
 
   step "Installing the systemd service $unit"

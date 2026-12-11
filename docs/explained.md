@@ -30,6 +30,7 @@ It does four checks:
 | Pi 1 + radio stick + antenna | Hears plane broadcasts on 1090 MHz, and how loud each one is | The ears |
 | Pi 2 + Raspberry Pi AI Camera | Watches one patch of sky; a chip inside the camera spots airplanes and reports only their pixel position, never the picture | The eyes |
 | ESP32 board | Listens for drone Remote ID broadcasts (Bluetooth and Wi-Fi) and passes the raw bytes over USB to a Pi, which decodes them | Drone ears |
+| Microphone (INMP441, about $5) | Wired to the pins of the same Pi as the ESP32. Listens for the whine of drone propellers; only numbers leave the Pi, never the audio | Drone hearing |
 | Your laptop | Runs the message hub, the database, the tracking and trust code, and the map | The brain |
 
 All of them talk over Wi-Fi. Tailscale (free) puts them on one private network, so the Pis
@@ -45,8 +46,22 @@ putting a new device on the campus network.
 | --- | --- | --- |
 | ADS-B Pi + antenna | The highest window you can use, facing the most open sky | Stand the antenna straight up, close to the glass and away from metal frames. Some modern windows have a metal coating that blocks radio; if you only hear planes in one direction, try another window. A top floor indoors can often hear planes 50 to 150 km out. |
 | Camera Pi | A window facing where planes pass low, a few km away | Tilt it 30 to 40 degrees above the horizon. Keep the sun out of the picture: in winter it stays low in the southern sky (about 25 degrees up at noon), so a south-facing camera may need a steeper tilt or a slight turn east or west. A sun-path app on your phone shows its track from your window. Press the lens against the glass and cover the gap with black card, or room lights will reflect into it at night. |
-| ESP32 | Any window near where drones would fly, like the athletic fields | It just needs USB power. Remote ID usually reaches only a few hundred meters. |
+| ESP32 + microphone (Pi 3) | A window within about 150 m of where drones fly, like the athletic fields | Remote ID and drone Wi-Fi reach a few hundred meters, a drone's sound about 300 m in quiet air and less in wind or traffic. The microphone has to be outside the glass: a closed window blocks most of the sound. Run its wires (keep them under 30 cm) through a window that's open a crack, or a vent, and put the mic under the sill or in a cup facing down, with a bit of foam over it against wind and rain. Keep it away from air conditioners, fans and busy roads, whose steady noise hides a drone. |
 | Laptop | Anywhere | It has to be on and running to record. Later you can move the server to an always-on machine. |
+
+In short:
+
+- **Pi 1, the ears (ADS-B):** as high as you can get, with the widest view of the sky. It
+  hears planes 50 to 150 km away, so it doesn't need to be near anything.
+- **Pi 2, the eyes (camera):** a window that looks out over the patch of sky you care
+  about. It can't do both jobs perfectly: for planes (and its self-calibration) aim at
+  where they pass low; for drones it has to be within a few hundred meters of them. A
+  window that faces the athletic fields with a flight path behind them does both.
+- **Pi 3, drone ears and hearing (ESP32 + microphone):** close to where drones fly,
+  within about 150 m, with the microphone outside the glass.
+- **A second camera later:** 200 to 500 m from the first, watching the same sky from a
+  different angle. Where their lines of sight cross is where a drone with no ID is. The
+  two lines should meet at 20 degrees or more, or the crossing point is a guess.
 
 To pick the camera window, record a day of planes first (no hardware needed, see below)
 and look at where the low ones fly. Bradley airport is about 20 km south of Springfield,
@@ -100,8 +115,8 @@ it. The fake one is flagged about 19 seconds after it appears.
 ## Drones that don't broadcast
 
 Drones under 250 g flown for fun don't have to send Remote ID, and those are exactly the
-small ones. Three things catch them anyway, all on the hardware Tessera already has, and
-all receive-only.
+small ones. Four things catch them anyway, all receive-only, and all but the $5
+microphone on the hardware Tessera already has.
 
 **Drone Wi-Fi.** Many small and toy drones are flown from a phone over the drone's own
 Wi-Fi network, and that network announces itself several times a second like any home
@@ -130,9 +145,26 @@ which then moves on the map like any other aircraft. A pair only counts if both 
 it within a second, the lines meet at a decent angle, and they pass within about 10 m of
 each other (`server/fusion/triangulate.py`).
 
+**Hearing them.** A spinning propeller makes a tone every time a blade passes (100 to
+400 Hz for a small drone) plus a ladder of overtones at exactly 2, 3, 4 times that pitch.
+Wind, cars and voices don't make that ladder, so it's a good fingerprint. A $5 microphone
+on the Remote ID Pi listens, and once a second the Pi turns the last second of sound into
+a spectrum, looks for at least three evenly spaced peaks, and sends one small message:
+was a drone heard, how loud, and its pitch. It has to hear the ladder in two seconds out
+of three before it says yes, and the steady hum of mains power (60 Hz and its overtones)
+is ignored. The server waits until the sound has lasted five seconds, then raises an alert.
+With a four-microphone array instead of one mic, the Pi also works out the direction:
+the sound reaches each mic a fraction of a millisecond apart, and those delays point at
+the drone. The alert then says whether a tracked aircraft is that way ("lines up with
+TSRD...") or not ("may be a drone without Remote ID"). One microphone only says "near".
+The audio itself is never saved or sent, only those few numbers
+(`nodes/acoustic/rotor.py`). You can try it on any recording:
+`python -m nodes.acoustic.listen --wav some-drone.wav --no-mqtt`.
+
 What Tessera won't do: radar has to transmit, and the project only listens. Decoding a
 drone's control link (such as DJI's own "DroneID") would need a wideband radio Tessera
-doesn't have, and it carries the pilot's position, which the project never collects.
+doesn't have. And Remote ID's optional operator message (where the pilot is standing) is
+skipped on purpose: Tessera tracks aircraft, not the people flying them.
 
 ## What you see on screen
 
@@ -206,6 +238,10 @@ Middle: the map.
 - The blue wedge is the camera's field of view. A blue line from the camera means it sees
   a plane and matched it; an amber dashed line means it sees something no broadcast
   explains (a drone without Remote ID, a bird, or the real plane behind a faked position).
+- An amber dashed ring around a sensor means it noticed a drone it can't place: 300 m
+  for drone Wi-Fi, 400 m (with a label giving the rotor's pitch) for the microphone. With
+  a microphone array an amber arrow points where the sound came from, and the scope shows
+  the same direction as a solid amber line.
 - The violet dashed box is a geofence. It lights up and shows a count when something is
   inside.
 - Buttons on the right: back to campus, north-up, switch between 3D and flat 2D, and a
@@ -318,6 +354,9 @@ All the software. None of it has touched the real hardware yet.
 - Both Pi scripts, written against the official Raspberry Pi camera example.
 - The Remote ID chain: ESP32 firmware (written but not yet compiled for the real board),
   the decoder and bridge, and four simulated drones.
+- The drone finders that don't need Remote ID: sky motion detection on the camera,
+  triangulation with a second camera, drone Wi-Fi, and the microphone, which the
+  simulator includes too. All tested on synthetic data only.
 - A setup script for each Pi and a bench test that checks every sensor's messages.
 - A first evaluation on real traffic. It found a real problem: on public-feed data the
   movement check flags far too many genuine planes (about 693 false alerts per 100

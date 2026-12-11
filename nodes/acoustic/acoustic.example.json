@@ -1,0 +1,16 @@
+{
+  "_note": "Copy to acoustic.json on the Pi. Set up for one INMP441 I2S microphone on the GPIO pins (its L/R pin to GND, so it's the left channel of a 32-bit stereo stream). For a USB microphone use format S16_LE, channels 1 and mic_channels [0]. For a 4-mic USB array (ReSpeaker style) set channels to what it records, mic_channels to its four mic channels in order, and array.mics_m to each mic's [right, forward] position in meters, with array.heading_deg the compass direction its forward side faces. rotor.mains_hz is 60 in the US, 50 in Europe. Check the device name with: arecord -l",
+  "sensor_id": "mic-1",
+  "device": "default",
+  "rate": 16000,
+  "format": "S32_LE",
+  "channels": 2,
+  "mic_channels": [0],
+  "block_s": 1.0,
+  "rotor": {
+    "mains_hz": 60,
+    "peak_db": 8.0,
+    "min_harmonics": 3
+  },
+  "array": null
+}

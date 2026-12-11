@@ -82,6 +82,12 @@ class SensorStats:
         return "live" if age < 10 else "stale" if age < 60 else "offline"
 
 
+def compass_word(bearing_deg: float) -> str:
+    """0 -> "north", 135 -> "southeast": the nearest of the eight compass points."""
+    words = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
+    return words[int(((bearing_deg % 360) + 22.5) // 45) % 8]
+
+
 class Pipeline:
     HISTORY_STEP_S = 2.0
     HISTORY_KEEP = 150  # samples: 5 minutes
@@ -113,6 +119,7 @@ class Pipeline:
         self.cameras.update(extra_cameras or {})
         self._sightings: deque = deque()  # (ts, camera id, origin, ray) not explained by an ID
         self.drone_wifi: dict[str, dict] = {}  # drone Wi-Fi networks heard (kind "presence")
+        self.heard: dict[str, dict] = {}  # microphone id -> the drone it hears (kind "sound")
         self.calibration_info: dict | None = None  # how well the camera calibration fit
         self.trust = TrustEngine(rssi_model, receiver_enu=receiver,
                                  camera=camera if camera_calibrated else None, config=trust_cfg)
@@ -127,7 +134,7 @@ class Pipeline:
         self.bearings: list = []
         self._unknown: deque = deque()  # recent unmatched camera rays (ts, ray)
         self._unknown_alert_ts = -1e9
-        self.counts = {"adsb": 0, "camera": 0, "remoteid": 0, "other": 0}
+        self.counts = {"adsb": 0, "camera": 0, "remoteid": 0, "acoustic": 0, "other": 0}
         self.callsigns: dict = {}  # id_hint -> callsign, for readable alerts
         # every sensor the site expects, plus any that turn up (like a public feed)
         self.sensors: dict[str, SensorStats] = {
@@ -160,6 +167,8 @@ class Pipeline:
             self._camera_frame(det, ts)
         elif det.get("kind") == "presence":
             self._presence(det, ts)
+        elif det.get("kind") == "sound":
+            self._sound(det, ts, sid)
 
     # A drone's own Wi-Fi network heard by the scanner: no position, so no track, but
     # worth knowing. Reported again if it goes quiet for 10 minutes and comes back.
@@ -179,6 +188,60 @@ class Pipeline:
         seen.update(last=ts, make=det.get("make"), rssi_dbm=det.get("rssi_dbm"),
                     sensor_id=det.get("sensor_id"))
         self.drone_wifi[key] = seen
+
+    # A microphone hearing a rotor: like drone Wi-Fi, no position. With a mic array it
+    # gives a direction, which we compare with the tracks we have. The alert waits until
+    # the sound has lasted 5 s: a drone's Remote ID track needs a few seconds to confirm,
+    # and a short noise shouldn't alert at all. Alerted again after two quiet minutes,
+    # because sound only carries a few hundred meters.
+    HEARD_SETTLE_S = 5.0
+    HEARD_FORGET_S = 120.0
+    HEARD_RANGE_M = 400.0  # about as far as a small drone can be heard
+    HEARD_MATCH_DEG = 20.0
+
+    def _sound(self, det: dict, ts: float, sid: str) -> None:
+        if not det.get("drone"):
+            return
+        seen = self.heard.get(sid)
+        if seen is None or ts - seen["last"] > self.HEARD_FORGET_S:
+            seen = {"first": ts, "alerted": False}
+        if not seen["alerted"] and ts - seen["first"] >= self.HEARD_SETTLE_S:
+            self._alert(ts, None, "unidentified", self._heard_message(det, sid), sensor_id=sid)
+            seen["alerted"] = True
+        seen.update(last=ts, confidence=det.get("confidence"), fundamental_hz=det.get("fundamental_hz"),
+                    harmonics=det.get("harmonics"), bearing_deg=det.get("bearing_deg"))
+        self.heard[sid] = seen
+
+    def _tracks_heard(self, sid: str, bearing_deg) -> list[str]:
+        """Names of tracks close enough to the microphone to be heard, and in the
+        direction it heard the sound from, when it knows one."""
+        st = self.sensors.get(sid)
+        mic = np.array(st.en if st else (0.0, 0.0))
+        names = []
+        for tr in self.tracker.confirmed():
+            east, north = tr.x[0] - mic[0], tr.x[1] - mic[1]
+            if np.hypot(east, north) > self.HEARD_RANGE_M:
+                continue
+            if bearing_deg is not None:
+                off = (np.degrees(np.arctan2(east, north)) - bearing_deg + 180) % 360 - 180
+                if abs(off) > self.HEARD_MATCH_DEG:
+                    continue
+            names.append(self._name(tr.id, tr.id_hint))
+        return names
+
+    def _heard_message(self, det: dict, sid: str) -> str:
+        pitch = det.get("fundamental_hz")
+        text = f"Drone sound heard by {sid}" + (f": rotor tone {pitch:.0f} Hz" if pitch else "")
+        bearing = det.get("bearing_deg")
+        names = self._tracks_heard(sid, bearing)
+        if bearing is not None:
+            text += f", coming from the {compass_word(bearing)} ({bearing:.0f}°). "
+            text += (f"Lines up with {', '.join(names)}" if names else
+                     "No tracked aircraft that way, so it may be a drone without Remote ID")
+        else:
+            text += ". One microphone gives no direction, only that it's within a few hundred meters. "
+            text += f"Tracked nearby: {', '.join(names)}" if names else "Nothing tracked that close"
+        return text
 
     def _flush(self) -> None:
         if self._batch:
@@ -295,6 +358,8 @@ class Pipeline:
         self._flush()
         for key in [k for k, v in self.drone_wifi.items() if now - v["last"] > self.PRESENCE_FORGET_S]:
             del self.drone_wifi[key]
+        for key in [k for k, v in self.heard.items() if now - v["last"] > self.HEARD_FORGET_S]:
+            del self.heard[key]
         for tr in self.tracker.prune(now):
             self._inside = {k for k in self._inside if k[0] != tr.id}
             self.history.pop(tr.id, None)
@@ -408,6 +473,11 @@ class Pipeline:
                             "since_s": round(self.now - v["first"], 1)}
                            for k, v in sorted(self.drone_wifi.items(), key=lambda kv: -kv[1]["last"])
                            if self.now - v["last"] < 60],
+            # microphones hearing a rotor right now (in the last 5 s)
+            "heard": [{"sensor_id": k, "confidence": v["confidence"], "fundamental_hz": v["fundamental_hz"],
+                       "harmonics": v["harmonics"], "bearing_deg": v["bearing_deg"],
+                       "age_s": round(self.now - v["last"], 1), "since_s": round(self.now - v["first"], 1)}
+                      for k, v in sorted(self.heard.items()) if self.now - v["last"] < 5],
             "sensors": sensors,
             "stats": {"tracks": len(tracks), "messages": dict(self.counts),
                       "alerts_active": sum(1 for t in tracks if t["trust"] and t["trust"]["alert"]),

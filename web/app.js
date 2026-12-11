@@ -44,7 +44,7 @@ const LAYERS = [
 // Only offered with a Cesium ion token, and off by default: Google's photorealistic 3D
 // tiles look like the real campus but are heavy and count against the ion account's quota.
 const PHOTOREAL_LAYER = ["photoreal", "Photoreal 3D", "Google's photorealistic 3D city model instead of the flat basemap"];
-const SENSOR_TYPES = { adsb: "ADS-B receiver", camera: "AI camera", remoteid: "Remote ID scanner" };
+const SENSOR_TYPES = { adsb: "ADS-B receiver", camera: "AI camera", remoteid: "Remote ID scanner", acoustic: "Microphone" };
 const SQUAWKS = { 7500: "hijack", 7600: "radio failure", 7700: "emergency" };
 const TIMELINE_MS = 15 * 60 * 1000;
 const HISTORY_MS = 5 * 60 * 1000;
@@ -62,7 +62,7 @@ const UNITS = {
 };
 
 const S = {
-  viewer: null, cfg: null, site: null, cameraSensor: null, cameras: {}, groundHeight: 0, wifiEnts: [],
+  viewer: null, cfg: null, site: null, cameraSensor: null, cameras: {}, groundHeight: 0, wifiEnts: [], heardEnts: [],
   everHidden: new Set(),  // tracks masked out since privacy mode went on (their alerts stay hidden)
   snap: null, wall: 0, clockRate: 1, playback: null,
   tracks: new Map(),      // id -> map record {data, entity, mark, trail, leader, drop, ...}
@@ -1029,6 +1029,13 @@ function renderScope() {
       inner.append(svg("line", { class: "unk", x1: ox, y1: oy, x2: ex, y2: ey }));
     }
   }
+  for (const h of S.snap.heard || []) {  // a microphone array's direction to a rotor it hears
+    const at = (S.site.sensors || []).find((x) => x.id === h.sensor_id);
+    if (!at || h.bearing_deg == null) continue;
+    const [ox, oy] = xyLL(at.lat, at.lon);
+    inner.append(svg("line", { class: "unk heard", x1: ox, y1: oy,
+      x2: ox + 2 * R * Math.sin(rad(h.bearing_deg)), y2: oy - 2 * R * Math.cos(rad(h.bearing_deg)) }));
+  }
   if (S.layers.reach) {
     for (const sn of S.snap.sensors || []) {
       const at = (S.site.sensors || []).find((x) => x.id === sn.id);
@@ -1196,7 +1203,7 @@ function renderRate() {
 
 // Sensors: one row each, the same numbers as the chips but side by side.
 function renderSensorRows() {
-  const short = { adsb: "ADS-B", camera: "CAM", remoteid: "RID" };
+  const short = { adsb: "ADS-B", camera: "CAM", remoteid: "RID", acoustic: "MIC" };
   const head = el("div", "srow head");
   head.append(el("i"), el("div", null, "Sensor"), el("span", null, "Rate"), el("span", null, "Max reach"), el("span", null, "Last"));
   $("sensor-rows").replaceChildren(head, ...(S.snap.sensors || []).map((x) => {
@@ -1423,6 +1430,7 @@ function onSnapshot(snap) {
   drawRays(snap.bearings || []);
   drawReach(snap.sensors || []);
   drawDroneWifi(snap.drone_wifi || []);
+  drawHeard(snap.heard || []);
   const inZone = {};
   for (const t of snap.tracks) for (const z of t.zones || []) inZone[z] = (inZone[z] || 0) + 1;
   for (const z of S.zoneEnts) {
@@ -1565,6 +1573,36 @@ function drawDroneWifi(list) {
         fillColor: Cesium.Color.fromCssColorString(COLOR.checking), showBackground: true,
         backgroundColor: Cesium.Color.fromCssColorString(COLOR.bg).withAlpha(0.75),
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 60000) } }));
+  }
+}
+
+// A microphone hearing a rotor: a dashed ring of how far a small drone can be heard
+// (400 m), and with a mic array a line toward where the sound came from.
+const HEARD_RANGE_M = 400;
+function drawHeard(list) {
+  const v = S.viewer;
+  for (const e of S.heardEnts) v.entities.remove(e);
+  S.heardEnts = [];
+  const amber = Cesium.Color.fromCssColorString(COLOR.checking);
+  const ground = (pts) => Cesium.Cartesian3.fromDegreesArrayHeights(pts.flatMap(([la, lo]) => [lo, la, S.groundHeight]));
+  for (const h of list) {
+    const at = (S.site.sensors || []).find((x) => x.id === h.sensor_id);
+    if (!at) continue;
+    const ring = [];
+    for (let b = 0; b <= 360; b += 6) ring.push(offsetLatLon(at.lat, at.lon, b, HEARD_RANGE_M));
+    S.heardEnts.push(v.entities.add({ polyline: { width: 1.5, positions: ground(ring),
+      material: new Cesium.PolylineDashMaterialProperty({ color: amber, dashLength: 6 }) } }));
+    if (h.bearing_deg != null) {
+      S.heardEnts.push(v.entities.add({ polyline: { width: 2.5,
+        positions: ground([[at.lat, at.lon], offsetLatLon(at.lat, at.lon, h.bearing_deg, HEARD_RANGE_M)]),
+        material: new Cesium.PolylineArrowMaterialProperty(amber) } }));
+    }
+    S.heardEnts.push(v.entities.add({ position: Cesium.Cartesian3.fromDegrees(...offsetLatLon(at.lat, at.lon, 180, HEARD_RANGE_M).reverse(), S.groundHeight),
+      label: { text: `DRONE SOUND  ${fmtNum(h.fundamental_hz, 0)} HZ${h.bearing_deg != null ? `  ${fmtNum(h.bearing_deg, 0)}°` : ""}`,
+        font: mapFont(10), fillColor: amber, showBackground: true,
+        backgroundColor: Cesium.Color.fromCssColorString(COLOR.bg).withAlpha(0.75),
+        verticalOrigin: Cesium.VerticalOrigin.TOP, disableDepthTestDistance: Number.POSITIVE_INFINITY,
         distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 60000) } }));
   }
 }
@@ -2006,6 +2044,16 @@ function sensorInspector(s) {
       kv(wifi.map((d) => [d.make, `${d.rssi_dbm != null ? `${fmtNum(d.rssi_dbm)} dBm, ` : ""}${fmtNum(d.age_s, 0)} s ago`,
         `Heard for ${fmtNum(d.since_s, 0)} s`]), "kv list"));
     sect.append(el("p", "note", "Drones flown from a phone over their own Wi-Fi network, recognised by the network's name or the maker's address. Wi-Fi says one is within a few hundred meters, not where."));
+    out.push(sect);
+  } else if (s.type === "acoustic") {
+    const h = (S.snap.heard || []).find((x) => x.sensor_id === s.id);
+    const sect = section("Listening", h ? "drone heard" : "no drone heard", kv(h ? [
+      ["Rotor tone", `${fmtNum(h.fundamental_hz, 0)} Hz`, "The blade-pass frequency: how fast the propeller blades go by"],
+      ["Overtones", fmtNum(h.harmonics), "How many steps of the tone's ladder stood out. More is surer"],
+      ["Confidence", `${fmtNum(100 * h.confidence, 0)}%`],
+      ["Direction", h.bearing_deg != null ? `${fmtNum(h.bearing_deg, 0)}°` : "needs a mic array"],
+      ["Heard for", `${fmtNum(h.since_s, 0)} s`]] : [], "kv list"));
+    sect.append(el("p", "note", "Listens for a rotor's whine: a tone with a ladder of overtones. It hears small drones a few hundred meters away, Remote ID or not. Only numbers leave the Pi, never the audio."));
     out.push(sect);
   }
   return out;

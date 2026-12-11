@@ -158,4 +158,45 @@ def add_drones(sim, site, start_ms: int, seed: int = 0) -> tuple[list[dict], dic
                                    "ch": 6 if transport == "wifi" else 0,
                                    "hex": odid.encode_payload(body, k + i).hex()})
                 detections += bridge.handle_line(line, now_ms + i)
+    detections += _microphone(paths, site, start_ms, duration, seed)
     return detections, key
+
+
+# Rotor pitch per drone, Hz. The fake broadcast has no rotor, so the mic never hears it.
+ROTOR_HZ = {"survey": 165.0, "transit": 120.0, "dark": 210.0}
+HEARD_M = 300.0  # how far the simulated mic hears a small drone
+
+
+def _microphone(paths, site, start_ms: int, duration: float, seed: int) -> list[dict]:
+    """What the site's microphone (if it has one) reports: one "sound" message a second.
+    It hears the nearest real drone within 300 m, after two seconds of it, and like a
+    4-mic array gives the direction, a few degrees off."""
+    mic = site.sensor("acoustic")
+    if not mic:
+        return []
+    mrng = np.random.default_rng(seed + 91)  # its own, so the other drones don't change
+    at = np.asarray(site.sensor_enu(mic), dtype=float)
+    out, heard_before = [], False
+    for sec in range(int(duration) - 1):
+        nearest = None
+        for name, pitch in ROTOR_HZ.items():
+            t, P = paths[name]
+            k = np.searchsorted(t, sec)
+            if k < len(t) and t[k] == sec:
+                d = float(np.linalg.norm(P[k] - at))
+                if d < HEARD_M and (nearest is None or d < nearest[0]):
+                    nearest = (d, P[k], pitch)
+        msg = {"sensor_id": mic["id"], "sensor_type": "acoustic", "kind": "sound",
+               "ts": start_ms + sec * 1000 + 999, "drone": False,
+               "level_db": round(float(-52 + mrng.normal(0, 1.5)), 1)}
+        if nearest is not None and heard_before:
+            d, p, pitch = nearest
+            bearing = np.degrees(np.arctan2(p[0] - at[0], p[1] - at[1])) + mrng.normal(0, 3)
+            msg.update(drone=True, level_db=round(float(-20 - 20 * np.log10(max(d, 1) / 10) + mrng.normal(0, 1.5)), 1),
+                       fundamental_hz=round(float(pitch + mrng.normal(0, 1.5)), 1),
+                       harmonics=int(np.clip(8 - d // 50, 3, 8)),
+                       confidence=round(float(np.clip(0.99 - d / 400, 0.4, 0.99)), 2),
+                       bearing_deg=round(float(bearing % 360), 1))
+        heard_before = nearest is not None
+        out.append(msg)
+    return out

@@ -296,6 +296,7 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 #scope .reach { fill: rgba(110, 168, 254, .05); stroke: var(--sensor); stroke-opacity: .45; }
 #scope .zone { fill: rgba(199, 146, 234, .07); stroke: var(--zone); stroke-dasharray: 3 3; }
 #scope .unk { stroke: var(--checking); stroke-dasharray: 4 3; stroke-opacity: .8; }
+#scope .unk.heard { stroke-dasharray: none; stroke-width: 1.5; }
 #scope .site { fill: var(--bg); stroke: var(--sensor); stroke-width: 1.5; }
 #scope .blip { cursor: pointer; }
 #scope .hit { fill: transparent; }

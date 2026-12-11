@@ -34,6 +34,7 @@ config/site.json
 
 # the Pi's local camera config
 nodes/camera/camera.json
+nodes/acoustic/acoustic.json
 
 # generated per site by server.trust.cli
 config/camera_calibration.json

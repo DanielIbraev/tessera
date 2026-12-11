@@ -28,7 +28,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 # Which kind of message each sensor type sends.
-SENSOR_KINDS = {"adsb": "position", "camera": "bearings", "remoteid": "position"}
+SENSOR_KINDS = {"adsb": "position", "camera": "bearings", "remoteid": "position", "acoustic": "sound"}
 
 # A live message should be stamped within this many seconds of this computer's clock.
 # ADS-B positions can be up to 10 s old when the bridge sends them; more than 30 s off
@@ -77,6 +77,8 @@ SILENT_HINTS = {
               "On the Pi: journalctl -u tessera-camera",
     "remoteid": "Normal if no drone is broadcasting Remote ID nearby. "
                 "Otherwise, on the Pi: journalctl -u tessera-remoteid",
+    "acoustic": "The microphone sends a message every second, even in silence, so it isn't "
+                "running. On the Pi: arecord -l (is the mic there?), then journalctl -u tessera-acoustic",
 }
 
 
@@ -134,6 +136,8 @@ def check_detection(msg: dict, now_ms: int | None = None) -> list[str]:
         _check_adsb(msg, problems)
     elif msg.get("sensor_type") == "remoteid":
         _check_remoteid(msg, problems)
+    elif msg.get("sensor_type") == "acoustic":
+        _check_acoustic(msg, problems)
     return problems
 
 
@@ -151,8 +155,8 @@ def _check_common(msg: dict, problems: list, now_ms: int | None) -> None:
     kind = msg.get("kind")
     if "kind" not in msg:
         problems.append("missing kind")
-    elif kind not in ("position", "bearings", "presence"):
-        problems.append(f"kind should be 'position', 'bearings' or 'presence', got {kind!r}")
+    elif kind not in ("position", "bearings", "presence", "sound"):
+        problems.append(f"kind should be 'position', 'bearings', 'presence' or 'sound', got {kind!r}")
     elif kind == "presence":
         if sensor_type != "remoteid":
             problems.append(f"only the Remote ID scanner sends kind 'presence', not {sensor_type!r}")
@@ -278,6 +282,26 @@ def _check_remoteid(msg: dict, problems: list) -> None:
         _text(msg, key, problems)
     if "vs_mps" in msg:
         problems.append("vs_mps should be called vrate_mps (the name the tracker reads)")
+
+
+def _check_acoustic(msg: dict, problems: list) -> None:
+    """The microphone: one message a second, kind "sound". Whether a drone was heard,
+    how loud the second was, and for a drone its rotor pitch and (with a mic array) the
+    direction. Never any audio, and no position."""
+    if not isinstance(msg.get("drone"), bool):
+        problems.append("a sound message needs drone: true or false")
+    _number(msg, "level_db", problems, -300, 0, required=True)
+    for key in ("lat", "lon", "alt_m"):
+        if key in msg:
+            problems.append(f"a sound message has no position, but it has {key}")
+    for key in ("audio", "samples", "spectrum"):
+        if key in msg:
+            problems.append(f"privacy: {key} must never be sent, only the numbers")
+    if msg.get("drone") is True:
+        _number(msg, "confidence", problems, 0, 1, required=True)
+        _number(msg, "fundamental_hz", problems, 20, 2000, required=True)
+        _number(msg, "harmonics", problems, 1, 50, whole=True)
+    _number(msg, "bearing_deg", problems, 0, 360)
 
 
 # ---- counting what each sensor sent ------------------------------------------------------

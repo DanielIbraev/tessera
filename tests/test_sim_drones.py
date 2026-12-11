@@ -16,8 +16,17 @@ def test_drones_reach_the_pipeline_as_remote_id_detections():
     wifi = [d for d in dets if d["kind"] == "presence"]               # only its own Wi-Fi network
     assert wifi and {d["make"] for d in wifi} == {"Toy FPV drone"} and all("lat" not in d for d in wifi)
     assert set(key) == {"TSRDX0P1L6H4"}
-    assert all(d["sensor_type"] == "remoteid" and d["kind"] in ("position", "presence") for d in dets)
+    radio = [d for d in dets if d["sensor_type"] != "acoustic"]
+    assert all(d["sensor_type"] == "remoteid" and d["kind"] in ("position", "presence") for d in radio)
     assert all(0 <= d["ts"] <= 1800 * 1000 for d in dets)
+    # the microphone: one message a second; it hears the survey drone and the dark one
+    # (their rotors), never the fake broadcast, which has no drone behind it
+    sound = [d for d in dets if d["sensor_type"] == "acoustic"]
+    assert len(sound) == 1799 and all(d["kind"] == "sound" for d in sound)
+    heard_at = {d["ts"] // 1000: d for d in sound if d["drone"]}
+    assert 61 in heard_at and 1010 in heard_at and 1350 not in heard_at  # 1350: the dark drone has left
+    assert all(not d["drone"] for d in sound if 1400 <= d["ts"] // 1000 < 1700)  # the fake one's time
+    assert abs(heard_at[1010]["fundamental_hz"] - 210) < 6 and "bearing_deg" in heard_at[1010]
     # the survey and dark drones fly in the camera's view, so it sees them
     assert sum(len(f.detections_uv) for f in sim.frames) > before + 200
 

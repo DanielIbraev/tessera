@@ -5,7 +5,8 @@ the evening. Everything here only listens. The one thing a Pi sends is JSON to y
 broker on the laptop.
 
 There are three Pis: `tessera-adsb` (radio stick), `tessera-cam` (AI Camera) and
-`tessera-rid` (ESP32 on USB). `nodes/README.md` has the manual version of every step.
+`tessera-rid` (ESP32 on USB, plus the microphone on its pins). `nodes/README.md` has the
+manual version of every step.
 
 ## What to have on the desk
 
@@ -20,6 +21,9 @@ There are three Pis: `tessera-adsb` (radio stick), `tessera-cam` (AI Camera) and
 - [ ] A camera ribbon cable that fits the Zero's narrow camera connector. If the camera
   box has no narrow cable, you need a Pi Zero camera cable.
 - [ ] The ESP32-S3, already flashed with the Remote ID scanner firmware.
+- [ ] Optional, for hearing drones: an INMP441 I2S microphone board (about $5) and five
+  female-to-female jumper wires, 20 cm or shorter. Plus a bit of foam (from a pair of
+  headphones, or packing foam) as a windscreen.
 
 ## 1. Flash the SD cards
 
@@ -74,6 +78,24 @@ There are three Pis: `tessera-adsb` (radio stick), `tessera-cam` (AI Camera) and
   before Tessera is involved.
 - [ ] Remote ID Pi: `ls /dev/ttyACM*` should show `/dev/ttyACM0`. If you see
   `/dev/ttyUSB0` instead, the script tells you what to change.
+- [ ] Microphone, on the Remote ID Pi. With the Pi off, wire the INMP441 to the header
+  (pin 1 is the corner pin nearest the SD card slot; odd pins are on the inside row):
+
+  | INMP441 | Pi pin | Pi name |
+  | --- | --- | --- |
+  | VDD | 1 | 3.3 V |
+  | GND | 6 | Ground |
+  | L/R | 9 | Ground (makes it the left channel) |
+  | SCK | 12 | GPIO 18, I2S clock |
+  | WS | 35 | GPIO 19, I2S word select |
+  | SD | 38 | GPIO 20, I2S data in |
+
+  Then run `bash setup_node.sh acoustic` on `tessera-rid` too. The first time it switches
+  on the I2S microphone and asks for a reboot. After the reboot `arecord -l` should list a
+  card. Run the node by hand as the script says and play a drone video's sound from your
+  phone next to the mic: within two seconds the lines say `"drone": true`. This wiring
+  and driver (`googlevoicehat-soundcard`, part of Raspberry Pi OS) haven't been tried on
+  this project's hardware yet; if `arecord -l` shows nothing, check the wires first.
 
 ## 4. Bench test on the desk
 
@@ -85,7 +107,8 @@ easier to fix.
 - [ ] On the laptop: `python -m server.bench_test`. It listens for 60 seconds, checks
   every message against the message rules, and prints PASS or FAIL per sensor.
   Under each FAIL it says what was wrong.
-- [ ] Fix and rerun until `adsb-1` and `cam-1` pass.
+- [ ] Fix and rerun until `adsb-1`, `cam-1` and (if you have the microphone) `mic-1`
+  pass. The microphone sends a message every second, even in silence.
 - [ ] `rid-1` only sends when a real drone with Remote ID flies nearby. On a quiet day it
   shows "sent nothing". Then just check `journalctl -u tessera-remoteid` shows no
   errors.
@@ -104,11 +127,16 @@ If the test says a timestamp is far behind or ahead, that Pi's clock is wrong. R
   - Camera Pi: a window facing where planes pass low, a few km away. Tilt it 30 to 40
     degrees above the horizon. Keep the low winter sun out of the picture. Press the
     lens against the glass and cover the gap with black card.
-  - ESP32 and its Pi: a window near where drones would fly, like the athletic fields.
-    Remote ID usually reaches only a few hundred meters.
+  - ESP32, microphone and their Pi: a window within about 150 m of where drones fly,
+    like the athletic fields. Remote ID usually reaches only a few hundred meters. The
+    microphone must be outside the glass (a closed window blocks most sound): the Pi
+    sits on the inside sill, the wires go through a window open a crack, and the mic
+    hangs under the outside sill facing down, under its foam. Away from air conditioners,
+    fans and roads.
   - Laptop: anywhere, as long as it stays on.
 - [ ] Copy `config/site.example.json` to `config/site.json` and put in each sensor's
-  real position, with the ids `adsb-1`, `cam-1` and `rid-1`. `alt_m` is height
+  real position, with the ids `adsb-1`, `cam-1`, `rid-1` and `mic-1` (the microphone's
+  position is where the mic itself is; delete its line if you have no microphone). `alt_m` is height
   above the WGS84 ellipsoid. Around Springfield that is about 28 m less than the
   height above sea level a map shows.
 - [ ] On the camera Pi, set `heading_deg` and `tilt_deg` in

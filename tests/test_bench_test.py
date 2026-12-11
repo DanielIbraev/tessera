@@ -256,3 +256,22 @@ def test_report_flags_wrong_topic():
     lines, all_ok = report(tally, [], seconds=1.0)
     assert all_ok is False
     assert "should be tessera/detections/adsb" in "\n".join(lines)
+
+
+def test_sound_rules():
+    from server.bench_test import check_detection
+
+    now = 1_800_000_000_000
+    quiet = {"sensor_id": "mic-1", "sensor_type": "acoustic", "kind": "sound", "ts": now,
+             "drone": False, "level_db": -52.0}
+    heard = {**quiet, "drone": True, "level_db": -30.0, "confidence": 0.8,
+             "fundamental_hz": 183.0, "harmonics": 6, "bearing_deg": 47.0}
+    assert check_detection(quiet, now_ms=now) == []
+    assert check_detection(heard, now_ms=now) == []
+    assert check_detection({**quiet, "drone": "no"}, now_ms=now)               # must be true/false
+    assert check_detection({**heard, "fundamental_hz": None}, now_ms=now)      # a drone needs its pitch
+    assert check_detection({**quiet, "lat": 42.1}, now_ms=now)                 # no position
+    assert check_detection({**quiet, "audio": [0.1, 0.2]}, now_ms=now)         # never audio
+    assert check_detection({**quiet, "level_db": 3.0}, now_ms=now)             # dBFS is never above 0
+    assert check_detection({**quiet, "kind": "position"}, now_ms=now)          # wrong kind for a mic
+    assert check_detection({**quiet, "sensor_type": "camera"}, now_ms=now)     # only a mic sends sound
