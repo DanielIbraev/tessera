@@ -112,7 +112,6 @@ const unitOf = (kind) => UNITS[S.units][kind](0)[1];
 const fmtPct = (p) => (p < 0.01 ? "<1%" : p > 0.99 ? ">99%" : `${Math.round(p * 100)}%`);
 const fmtTime = (ms) => new Date(ms).toISOString().slice(11, 19);
 const name = (t) => t.callsign || (t.icao ? t.icao.toUpperCase() : t.id);
-const rad = (d) => Cesium.Math.toRadians(d);
 const cardinal = (deg) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(deg / 45) % 8];
 const is2D = () => S.viewer.scene.mode === Cesium.SceneMode.SCENE2D;
 const selected = (kind, id) => !!S.sel && S.sel.kind === kind && S.sel.id === id;
@@ -228,12 +227,6 @@ function boxSize(el) {
     sizeWatch.observe(el);
   }
   return s;
-}
-
-// Move from (lat, lon) by `meters` toward compass `bearing`. Flat earth, fine within 50 km.
-function offsetLatLon(lat, lon, bearingDeg, meters) {
-  const b = rad(bearingDeg);
-  return [lat + (meters * Math.cos(b)) / 111320, lon + (meters * Math.sin(b)) / (111320 * Math.cos(rad(lat)))];
 }
 
 // ---------- start ----------
@@ -725,7 +718,6 @@ function groundAt(pos) {
 }
 const CURSOR_IDLE = "RNG --  BRG --";
 function clearCursor() { $("cursor").textContent = CURSOR_IDLE; $("cursor-ll").textContent = ""; }
-const bearingText = (deg) => `${String(Math.round(deg) % 360).padStart(3, "0")}°`;
 
 // Readout in the map corner: range and bearing from the site to the mouse, the way a
 // radar operator reads a position off the scope, plus coordinates unless privacy is on.
@@ -1322,7 +1314,6 @@ function bindOverview() {
 // trust, altitude, speed, climb arrow); trusted traffic shows just the callsign. Each
 // block takes one of four corners around its symbol and keeps it while it fits, so
 // labels don't jump around or cover each other or other aircraft.
-const SLOTS = [[1, -1], [1, 1], [-1, -1], [-1, 1]];  // NE, SE, NW, SW of the symbol
 const toWindow = (scene, pos) => (Cesium.SceneTransforms.worldToWindowCoordinates
   || Cesium.SceneTransforms.wgs84ToWindowCoordinates)(scene, pos);
 function updateBlock(rec) {
@@ -1404,11 +1395,6 @@ function showBlock(b) {
   b.div.style.display = "";
   b.line.style.display = "";
 }
-function slotRect(p, s, b) {
-  const [sx, sy] = SLOTS[s];
-  return { x: sx > 0 ? p.x + 16 : p.x - 16 - b.w, y: sy < 0 ? p.y - 12 - b.h : p.y + 12, w: b.w, h: b.h };
-}
-const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 function placeBlocks() {
   if (!S.tracks.size) return;
   const v = S.viewer, scene = v.scene;
@@ -2316,21 +2302,6 @@ function intakeSection(i) {
 }
 
 // ---------- charts ----------
-function niceRange(values, minSpan) {
-  if (!values.length) return [0, minSpan, [0, minSpan]];
-  const vmin = Math.min(...values);
-  let lo = vmin, hi = Math.max(...values);
-  if (hi - lo < minSpan) { const mid = (lo + hi) / 2; lo = mid - minSpan / 2; hi = mid + minSpan / 2; }
-  const raw = (hi - lo) / 2;
-  const p = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * p).find((x) => x >= raw);
-  lo = Math.floor(lo / step) * step;
-  hi = Math.ceil(hi / step) * step;
-  if (lo < 0 && vmin >= 0) lo = 0;
-  const ticks = [];
-  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Math.round(v / step) * step);
-  return [lo, hi, ticks];
-}
 
 // A small line chart of the last 5 minutes, with a hover crosshair and readout.
 function chart({ key, points, yMin, yMax, ticks, refs = [], fmtY, readoutUnit = "", empty }) {
@@ -2454,21 +2425,6 @@ function recordPicture(snap) {
   while (h.length && snap.ts - h[0][0] > TIMELINE_MS) h.shift();
 }
 
-// Each spoof alert with when it ended: the next "cleared" for the same track, or now
-// (still open) if the track is still flagged, or nothing if the track has gone.
-function spoofEpisodes(alerts, now) {
-  const eps = [];
-  const sorted = [...alerts].sort((a, b) => a.ts - b.ts);
-  for (const a of sorted) {
-    if (a.kind !== "spoof_suspected" || !a.track_id) continue;  // a bar needs its track
-    const clear = sorted.find((c) => c.kind === "cleared" && c.track_id === a.track_id && c.ts > a.ts);
-    const t = S.snap.tracks.find((x) => x.id === a.track_id);
-    const open = !clear && t && status(t) === "suspect";
-    eps.push({ a, end: clear ? clear.ts : open ? now : null, open, name: t ? name(t) : a.track_id });
-  }
-  return eps;
-}
-
 function renderTimeline() {
   const g = $("tl");
   if (!S.snap) return;
@@ -2548,7 +2504,11 @@ function renderTimeline() {
   const rowsEnd = [];
   const rowH = Math.max(3, Math.min(6, laneH / 3 - 1));
   const glows = [];  // open spoof episodes: a glow that pulses, drawn over the SVG
-  for (const ep of spoofEpisodes(alerts, now)) {
+  const trackInfo = (id) => {
+    const t = S.snap.tracks.find((x) => x.id === id);
+    return t ? { suspect: status(t) === "suspect", name: name(t) } : null;
+  };
+  for (const ep of spoofEpisodes(alerts, now, trackInfo)) {
     const xs = x(ep.a.ts), xe = ep.end != null ? x(ep.end) : xs;
     let row = rowsEnd.findIndex((end) => end < xs - 2);
     if (row < 0) { row = rowsEnd.length; rowsEnd.push(0); }
@@ -2599,10 +2559,6 @@ function renderTimeline() {
 }
 // Charts are redrawn twice a second, which would restart a looping CSS animation each
 // time. Starting it part-way through, by the clock, keeps it running smoothly.
-const fmtDur = (ms) => {
-  const s = Math.round(ms / 1000);
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
-};
 function moveTimelineCross(px) {
   const c = $("tl-cross"), sc = S.tlScale;
   if (!c || !sc || px < sc.L || px > sc.W - sc.R) { if (c) c.setAttribute("visibility", "hidden"); return; }

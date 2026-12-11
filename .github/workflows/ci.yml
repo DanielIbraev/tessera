@@ -1,0 +1,58 @@
+# Runs on every push and pull request. Uses only GitHub's own actions
+# (actions/checkout, actions/setup-python, actions/setup-node), pinned to major versions.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests, JavaScript and the trust evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: Python tests (also runs the console's JavaScript tests through Node)
+        run: python -m pytest -q
+      - name: The message schema in docs/ is current
+        run: |
+          python -m server.common.messages
+          git diff --exit-code docs/schemas
+      - name: The trust results in docs/ are reproducible
+        run: |
+          python -m server.trust.evaluate --seeds 5 --out /tmp/eval --no-plots
+          cmp /tmp/eval/results.json docs/results/results.json
+
+  pi:
+    # The Pis run Raspberry Pi OS Bookworm (Python 3.11) with only paho-mqtt and numpy:
+    # everything they import must work there.
+    name: Pi code on Python 3.11
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install what the Pis install
+        run: pip install "paho-mqtt>=2.1" numpy
+      - name: Import every node and the modules they share with the server
+        run: |
+          python -m compileall -q nodes server/common/bus.py server/common/signing.py
+          python -c "import nodes.adsb.bridge, nodes.remoteid.bridge, nodes.acoustic.listen, nodes.camera.detect, nodes.camera.motion, server.common.bus, server.common.signing"
+      - name: A node's signature verifies
+        run: |
+          python -c "from server.common import signing as s; k = '11' * 32; m = s.sign({'sensor_id': 'adsb-1', 'ts': 1, 'lat': 42.1}, k); assert s.verify(m, k) and not s.verify({**m, 'lat': 42.2}, k)"
