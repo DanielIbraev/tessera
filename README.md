@@ -20,6 +20,10 @@ dismiss alerts with a reason, in an append-only audit log that doubles as labels
 [docs/design.md](docs/design.md) is the one-page design and threat model, and
 [docs/demo-script.md](docs/demo-script.md) a two-minute walkthrough.
 
+The home site is Springfield College, where the sensors will be. Anyone can also click
+**Site** and type a place to run the simulation there: the same traffic, spoofs and drones,
+moved to that spot on the map.
+
 Underneath: Raspberry Pi nodes around a college campus (an ADS-B receiver, an AI camera,
 a Remote ID scanner, a microphone) feed one fusion engine that tracks every plane and
 drone overhead on a live 3D map. Inspired by Anduril's Lattice, built on a student
@@ -140,6 +144,8 @@ python -m server.trust.evaluate --seeds 5   # re-run the simulation study and fi
 | `server/fusion/threat.py` | Explainable 0-100 threat score: geofence, low and slow, loitering, no ID, low trust |
 | `server/pipeline.py` | Tracker + trust + threat in one place; produces the map snapshot and alerts |
 | `server/run.py` | Starts the pipeline and web map from the simulator, a recording, or live MQTT |
+| `server/sessions.py` | Simulations anywhere: moves one simulated day to a visitor's place, one session each, capped and short-lived |
+| `server/geocode.py` | Place search for the Site panel (OpenStreetMap Nominatim, rate-limited; coordinates parsed locally) |
 | `server/playback.py` | Pausable data clock for the simulator and replays (1× to 30×) |
 | `server/api/app.py` | FastAPI: serves the console, pushes snapshots over a WebSocket twice a second, track history and playback endpoints |
 | `web/lib.js` | The console's pure helpers, unit-tested in Node (`tests/js`) |

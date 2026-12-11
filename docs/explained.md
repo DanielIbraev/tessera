@@ -283,6 +283,26 @@ on a map, and removes every plane within 10 km of Westover Air Reserve Base.
 The logo is four square tiles arranged as a diamond, a small mosaic, with the top tile
 left hollow: the one being checked. Files are in docs/brand.
 
+## Simulating anywhere
+
+The real sensors will be at Springfield College, so that's the home site: when the
+hardware is up, it shows live data from campus. But anyone can also click Site in the top
+bar, type a place (a city, an address or coordinates) and watch a simulation there.
+
+The simulator doesn't know about latitude and longitude. It works in meters east, north
+and up from the site, and only turns those into coordinates at the end. So moving it
+somewhere else means keeping every offset the same and changing the starting point: the
+same planes, spoofs and drones fly the same paths around the new place, at the same
+heights above its ground (the map's terrain gives the ground height, so Denver works as
+well as Springfield). The expensive parts, the simulated day, the camera calibration
+and the signal model, are built once and reused, so a new place starts in under a second.
+
+Each visitor's simulation is their own, with its own clock, so one person pausing doesn't
+pause anyone else. It ends two minutes after they leave, at most three run at once, and
+decisions made in them are kept in memory only, never in the real audit log. Typed
+places are looked up with OpenStreetMap's free search service, at most once a second;
+coordinates never leave the server.
+
 ## Keeping the sensors honest
 
 The trust layer checks what aircraft claim. But the sensors themselves talk to the laptop

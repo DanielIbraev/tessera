@@ -60,6 +60,7 @@ class Site:
     sensors: list
     geofences: list = field(default_factory=list)
     source_path: str = ""
+    name: str = ""  # shown in the console, e.g. "Springfield College"
 
     def __post_init__(self):
         self.frame = LocalFrame(*self.origin)
@@ -75,8 +76,32 @@ class Site:
     def sensor_enu(self, s: dict) -> np.ndarray:
         return self.frame.to_enu(s["lat"], s["lon"], s.get("alt_m", self.origin[2]))
 
+    def moved_to(self, lat: float, lon: float, ground_alt_m: float, name: str) -> "Site":
+        """The same layout of sensors and zones, picked up and put down somewhere else:
+        each keeps its offset east, north and up from the origin. For simulating at a
+        place with no hardware. ground_alt_m is the new ground height above the WGS84
+        ellipsoid (the browser samples it from the map's terrain)."""
+        new = LocalFrame(lat, lon, ground_alt_m)
+
+        def move(lat_, lon_, alt_):
+            la, lo, al = new.to_geodetic(self.frame.to_enu(lat_, lon_, alt_))
+            return float(la), float(lo), float(al)
+
+        sensors = []
+        for s in self.sensors:
+            la, lo, al = move(s["lat"], s["lon"], s.get("alt_m", self.origin[2]))
+            sensors.append({**s, "lat": round(la, 7), "lon": round(lo, 7), "alt_m": round(al, 2)})
+        zones = []
+        for i, g in enumerate(self.geofences):
+            pts = [move(la, lo, self.origin[2])[:2] for la, lo in g.polygon_latlon]
+            zones.append(Geofence("Test zone" + (f" {i + 1}" if len(self.geofences) > 1 else ""),
+                                  [[round(la, 7), round(lo, 7)] for la, lo in pts]))
+        return Site(origin=(float(lat), float(lon), float(ground_alt_m)), sensors=sensors,
+                    geofences=zones, source_path=f"{self.source_path} moved to {lat:.5f}, {lon:.5f}", name=name)
+
     def public_dict(self) -> dict:
-        return {"origin": {"lat": self.origin[0], "lon": self.origin[1], "alt_m": self.origin[2]},
+        return {"name": self.name,
+                "origin": {"lat": self.origin[0], "lon": self.origin[1], "alt_m": self.origin[2]},
                 "sensors": self.sensors,
                 "geofences": [{"name": g.name, "polygon": g.polygon_latlon} for g in self.geofences]}
 
@@ -90,5 +115,5 @@ def load_site(path: str | Path | None = None) -> Site:
             return Site(origin=(o["lat"], o["lon"], o.get("alt_m", 0.0)),
                         sensors=raw.get("sensors", []),
                         geofences=[Geofence(g["name"], g["polygon"]) for g in raw.get("geofences", [])],
-                        source_path=str(p))
+                        source_path=str(p), name=raw.get("name", ""))
     raise FileNotFoundError("no config/site.json or config/site.example.json")

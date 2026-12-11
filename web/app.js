@@ -230,6 +230,112 @@ function boxSize(el) {
 }
 
 // ---------- start ----------
+// ---------- site: home, or a simulation somewhere else ----------
+// The home site (Springfield College) is the server's own: live sensors once the
+// hardware is up. Anyone can also simulate at another place: /?sim=lat,lon,ground&name=
+// starts a simulation there on the server (POST /api/sim), and every request after that
+// carries its session id. The link can be shared.
+const SIM_AT = (() => {
+  const q = new URLSearchParams(location.search), at = q.get("sim");
+  if (!at) return null;
+  const [lat, lon, ground] = at.split(",").map(Number);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return { lat, lon, ground: Number.isFinite(ground) ? ground : null, name: (q.get("name") || "").slice(0, 80) };
+})();
+const api = (path) => S.session ? `${path}${path.includes("?") ? "&" : "?"}session=${encodeURIComponent(S.session)}` : path;
+
+// Ground height above the ellipsoid from the map's terrain (0 without terrain), so
+// drones fly above the ground in the mountains too.
+async function terrainHeightAt(lat, lon) {
+  const tp = S.viewer.terrainProvider;
+  if (!tp || tp instanceof Cesium.EllipsoidTerrainProvider) return 0;
+  try {
+    const [c] = await Promise.race([Cesium.sampleTerrainMostDetailed(tp, [Cesium.Cartographic.fromDegrees(lon, lat)]),
+      new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 4000))]);
+    return Number.isFinite(c.height) ? c.height : 0;
+  } catch { return 0; }
+}
+
+async function startSim(at) {
+  const ground = at.ground ?? await terrainHeightAt(at.lat, at.lon);
+  try {
+    const r = await fetch("/api/sim", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lat: at.lat, lon: at.lon, ground_alt_m: ground, name: at.name }) });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || `the server said ${r.status}`);
+    S.session = body.session;
+    S.cfg = await (await fetch(api("/api/config"))).json();
+    return true;
+  } catch (e) {
+    S.siteError = `Couldn't start the simulation: ${e.message}. Showing ${S.cfg.home ? S.cfg.home.name : "the home site"} instead.`;
+    history.replaceState(null, "", "/");
+    return false;
+  }
+}
+
+function goSim(lat, lon, name) {
+  $("site-msg").hidden = false;
+  $("site-msg").textContent = "Starting the simulation...";
+  terrainHeightAt(lat, lon).then((g) => {
+    const q = new URLSearchParams({ sim: `${lat.toFixed(5)},${lon.toFixed(5)},${Math.round(g)}`, name });
+    location.href = `/?${q}`;
+  });
+}
+
+function bindSitePicker() {
+  const btn = $("site-btn"), pop = $("site-pop"), msg = $("site-msg"), list = $("site-results");
+  const toggle = (open = pop.hidden) => { pop.hidden = !open; btn.setAttribute("aria-expanded", String(open)); if (open) $("site-q").focus(); };
+  btn.addEventListener("click", () => toggle());
+  const home = S.cfg.home || { name: "Home site", mode: S.cfg.mode };
+  const live = { sim: "simulation", replay: "a recording", live: "live sensors" };
+  $("site-now").textContent = S.session
+    ? `Simulation at ${S.cfg.site.name}. Everything here is made up by the simulator; nothing is real.`
+    : `${home.name}: ${live[home.mode] || home.mode}.`;
+  if (S.session) {
+    $("site-home").hidden = false;
+    $("site-home").textContent = `Back to ${home.name} (${live[home.mode] || home.mode})`;
+    $("site-home").addEventListener("click", () => { location.href = "/"; });
+  }
+  if (!S.cfg.sim_anywhere) {
+    $("site-sim").hidden = true;
+    $("site-now").textContent += " Simulating elsewhere is turned off on this server.";
+  }
+  const say = (text) => { msg.hidden = !text; msg.textContent = text || ""; };
+  if (S.siteError) { say(S.siteError); toggle(true); }
+  $("site-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("site-q").value.trim();
+    if (!q) return;
+    list.replaceChildren();
+    say("Searching...");
+    try {
+      const r = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.detail || r.status);
+      say(body.length ? "" : "Nothing found. Try a city, an address or coordinates like 42.36, -71.06.");
+      for (const p of body) {
+        const b = el("button", null, p.name);
+        b.type = "button";
+        b.append(el("small", null, `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`));
+        b.addEventListener("click", () => goSim(p.lat, p.lon, p.name));
+        const li = el("li");
+        li.append(b);
+        list.append(li);
+      }
+    } catch (err) { say(err.message); }
+  });
+  $("site-centre").addEventListener("click", () => {
+    const c = S.viewer.camera.pickEllipsoid(new Cesium.Cartesian2(S.viewer.canvas.clientWidth / 2, S.viewer.canvas.clientHeight / 2));
+    if (!c) { say("Point the map at the ground first."); return; }
+    const g = Cesium.Cartographic.fromCartesian(c);
+    const lat = Cesium.Math.toDegrees(g.latitude), lon = Cesium.Math.toDegrees(g.longitude);
+    goSim(lat, lon, `${lat.toFixed(4)}, ${lon.toFixed(4)}`);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) toggle(false);
+  });
+}
+
 async function init() {
   S.cfg = await (await fetch("/api/config")).json();
   const token = S.cfg.cesium_token;
@@ -264,6 +370,11 @@ async function init() {
   v.scene.postRender.addEventListener(placeBlocks);
   bindMap();
   bindControls();
+  if (SIM_AT) {
+    $("mode-text").textContent = "Preparing";
+    await startSim(SIM_AT);
+  }
+  bindSitePicker();
   setSite({ mode: S.cfg.mode, ...S.cfg.site });
   makeSelectionOverlays();
   renderAll();
@@ -503,7 +614,7 @@ function bindControls() {
     const btn = $("truth");
     btn.hidden = false;
     btn.addEventListener("click", async () => {
-      if (!S.answerKey) S.answerKey = await (await fetch("/api/answer-key")).json();
+      if (!S.answerKey) S.answerKey = await (await fetch(api("/api/answer-key"))).json();
       S.truth = !S.truth;
       btn.setAttribute("aria-pressed", String(S.truth));
       renderList();
@@ -517,6 +628,7 @@ function bindControls() {
     else if (e.key === "Escape") {
       if (typing && e.target.value) { e.target.value = ""; S.query = ""; renderList(); }
       else if (!$("layers").hidden) $("btn-layers").click();
+      else if (!$("site-pop").hidden) $("site-btn").click();
       else { if (typing) e.target.blur(); select(null); }
     } else if (e.key === " " && !typing && S.playback) { e.preventDefault(); $("btn-play").click(); }
     else if ((e.key === "p" || e.key === "P") && !typing && !e.metaKey && !e.ctrlKey) setPrivacy(!S.privacy);
@@ -539,6 +651,8 @@ function setSite(site) {
   S.site = site;
   const v = S.viewer;
   $("mode-text").textContent = { sim: "Simulation", replay: "Replay", live: "Live" }[site.mode] || site.mode;
+  $("site-name").textContent = site.name || "Unnamed site";
+  document.title = `Tessera · ${site.name || "Airspace picture"}`;
   $("mode").className = `val ${site.mode}`;
   const o = site.origin;
   S.groundHeight = v.terrainProvider instanceof Cesium.EllipsoidTerrainProvider ? 0 : o.alt_m;
@@ -1465,9 +1579,11 @@ function updateView() {
 // ---------- live connection ----------
 function connect() {
   const link = $("link");
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${api("/ws")}`);
   ws.onopen = () => { link.classList.add("on"); link.lastChild.textContent = "Connected"; };
-  ws.onclose = () => {
+  ws.onclose = (e) => {
+    // this simulation ended (the server restarted, or it sat unwatched): start it again
+    if (e.code === 4404 && SIM_AT) { location.reload(); return; }
     link.classList.remove("on");
     link.lastChild.textContent = "Offline";
     setTimeout(connect, 2000);
@@ -1759,7 +1875,7 @@ async function maybeFetchHistory() {
   if (S.historyFor === id && performance.now() - S.historyAt < 2000) return;
   S.historyAt = performance.now();
   try {
-    const r = await fetch(`/api/tracks/${encodeURIComponent(id)}/history`);
+    const r = await fetch(api(`/api/tracks/${encodeURIComponent(id)}/history`));
     if (!r.ok || !selected("track", id)) return;
     S.history = await r.json();
     S.historyFor = id;
@@ -1768,7 +1884,7 @@ async function maybeFetchHistory() {
 }
 
 async function setPlayback(change) {
-  const r = await fetch("/api/playback", { method: "POST", headers: { "Content-Type": "application/json" },
+  const r = await fetch(api("/api/playback"), { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(change) });
   if (!r.ok) return;
   // re-anchor the smooth motion at the old speed before switching to the new one
@@ -2266,7 +2382,7 @@ async function submitReview(a, action, reason, row) {
   if (!by) return err("Type your name or initials above first: every decision is recorded with who made it.");
   const noteIn = row.querySelector(".note-in");
   try {
-    const res = await fetch(`/api/alerts/${encodeURIComponent(a.id)}/review`, { method: "POST",
+    const res = await fetch(api(`/api/alerts/${encodeURIComponent(a.id)}/review`), { method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, by, reason, note: noteIn ? noteIn.value : null }) });
     const body = await res.json();

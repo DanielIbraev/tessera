@@ -27,3 +27,16 @@ def test_helpers():
 def test_page_loads_lib_before_app():
     html = (ROOT / "web" / "index.html").read_text()
     assert html.index("/static/lib.js") < html.index("/static/app.js")
+
+
+def test_no_top_level_name_is_declared_twice():
+    # lib.js and app.js share one global scope: a second `function x` silently replaces
+    # the first (a const would at least throw), which once broke the site picker.
+    import re
+    from collections import Counter
+    names = Counter()
+    for f in ("lib.js", "app.js"):
+        for m in re.finditer(r"^(?:async\s+)?function\s+(\w+)|^(?:const|let|var)\s+(\w+)\s*=",
+                             (ROOT / "web" / f).read_text(), re.M):
+            names[m.group(1) or m.group(2)] += 1
+    assert not [n for n, k in names.items() if k > 1]

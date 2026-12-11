@@ -10,6 +10,13 @@
                         "by": name, "reason": (dismiss only), "note": optional}
   GET /api/audit        the latest reviews, newest first
   WS  /ws               a "site" message on connect, then a snapshot twice a second
+
+  POST /api/sim         {"lat", "lon", "ground_alt_m", "name"}: start a simulation at that
+                        place (server/sessions.py); returns {"session", "site"}
+  GET /api/geocode?q=   a typed place or "lat, lon" -> [{name, lat, lon}]
+
+Every endpoint above, and /ws, takes ?session=<id> to talk to a simulation instead of
+the home site; without it they serve the home site.
 """
 
 from __future__ import annotations
@@ -43,9 +50,18 @@ class AppState:
     clients: set = field(default_factory=set)
 
 
-def create_app(state: AppState, lifespan=None) -> FastAPI:
+def create_app(state: AppState, lifespan=None, sims=None) -> FastAPI:
+    """sims: server.sessions.SimSessions, or None when simulating elsewhere is off."""
     app = FastAPI(title="Tessera", lifespan=lifespan)
     app.state.tessera = state
+
+    def pick(session: str | None) -> AppState:
+        if not session:
+            return state
+        s = sims.get(session) if sims is not None else None
+        if s is None:
+            raise HTTPException(404, "that simulation has ended")
+        return s.state
 
     @app.middleware("http")
     async def always_fresh(request, call_next):
@@ -68,45 +84,52 @@ def create_app(state: AppState, lifespan=None) -> FastAPI:
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/config")
-    def config():
-        return {"cesium_token": state.cesium_token, "mode": state.mode,
-                "site": state.site_public, "has_answer_key": state.answer_key is not None,
+    def config(session: str | None = None):
+        st = pick(session)
+        return {"cesium_token": state.cesium_token, "mode": st.mode,
+                "site": st.site_public, "has_answer_key": st.answer_key is not None,
+                "session": session or None,
+                "home": {"name": state.site_public.get("name") or "Home site", "mode": state.mode},
+                "sim_anywhere": sims is not None and sims.max_sessions > 0,
                 # places the console hides in privacy mode (posts must not show them)
                 "privacy_masks": [{"name": n, "lat": la, "lon": lo, "radius_m": 10000}
                                   for n, (la, lo) in SENSITIVE.items()]}
 
     @app.get("/api/snapshot")
-    def snapshot():
-        return JSONResponse(json.loads(state.latest))
+    def snapshot(session: str | None = None):
+        return JSONResponse(json.loads(pick(session).latest))
 
     @app.get("/api/answer-key")
-    def answer_key():
-        return state.answer_key or {}
+    def answer_key(session: str | None = None):
+        return pick(session).answer_key or {}
 
     @app.get("/api/tracks/{track_id}/history")
-    def track_history(track_id: str):
-        h = state.track_history(track_id) if state.track_history else None
+    def track_history(track_id: str, session: str | None = None):
+        st = pick(session)
+        h = st.track_history(track_id) if st.track_history else None
         if h is None:
             raise HTTPException(404, "no such track")
         return h
 
     @app.post("/api/playback")
-    def playback(body: dict):
-        if state.clock is None:
+    def playback(body: dict, session: str | None = None):
+        st = pick(session)
+        if st.clock is None:
             raise HTTPException(409, "live data can't be paused or sped up")
         try:
-            state.clock.set(speed=body.get("speed"), paused=body.get("paused"))
+            st.clock.set(speed=body.get("speed"), paused=body.get("paused"))
         except (TypeError, ValueError) as e:
             raise HTTPException(400, str(e))
-        return state.clock.state()
+        return st.clock.state()
 
     # async so it runs on the event loop, the same thread as the pipeline it changes
     @app.post("/api/alerts/{alert_id}/review")
-    async def review(alert_id: str, body: dict):
-        if state.review is None:
+    async def review(alert_id: str, body: dict, session: str | None = None):
+        st = pick(session)
+        if st.review is None:
             raise HTTPException(409, "reviews are off")
         try:
-            return state.review(alert_id, body.get("action"), by=body.get("by"),
+            return st.review(alert_id, body.get("action"), by=body.get("by"),
                                 reason=body.get("reason"), note=body.get("note"))
         except KeyError:
             raise HTTPException(404, "no such alert (only the last 200 are kept)")
@@ -114,23 +137,57 @@ def create_app(state: AppState, lifespan=None) -> FastAPI:
             raise HTTPException(400, str(e))
 
     @app.get("/api/audit")
-    def audit(limit: int = 100):
-        return list(state.audit.recent)[:max(1, min(limit, 500))] if state.audit else []
+    def audit(limit: int = 100, session: str | None = None):
+        st = pick(session)
+        return list(st.audit.recent)[:max(1, min(limit, 500))] if st.audit else []
+
+    @app.post("/api/sim")
+    async def start_sim(body: dict):
+        from server.sessions import Busy
+        if sims is None:
+            raise HTTPException(409, "simulating elsewhere is turned off on this server")
+        try:
+            lat, lon = float(body["lat"]), float(body["lon"])
+            ground = float(body.get("ground_alt_m") or 0.0)
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "lat and lon are required numbers")
+        if not (-85 <= lat <= 85 and -180 <= lon <= 180 and -500 <= ground <= 9000):
+            raise HTTPException(400, "lat must be within ±85, lon within ±180, ground_alt_m -500 to 9000")
+        name = " ".join(str(body.get("name") or f"{lat:.4f}, {lon:.4f}").split())[:80]
+        try:
+            s = await sims.open(lat, lon, ground, name)
+        except Busy as e:
+            raise HTTPException(503, str(e))
+        return {"session": s.id, "site": s.state.site_public}
+
+    @app.get("/api/geocode")
+    def geocode(q: str = ""):
+        from server import geocode as gc
+        try:
+            return gc.search(q)
+        except Exception as e:  # the free service is down or slow: say so, don't crash
+            raise HTTPException(502, f"place search is unavailable right now ({type(e).__name__}); "
+                                     "type coordinates instead, like 42.36, -71.06")
 
     @app.websocket("/ws")
-    async def ws(socket: WebSocket):
+    async def ws(socket: WebSocket, session: str | None = None):
         await socket.accept()
-        await socket.send_text(json.dumps({"type": "site", "mode": state.mode, **state.site_public}))
-        if state.latest != "{}":
-            await socket.send_text(state.latest)
-        state.clients.add(socket)
+        s = sims.get(session) if (session and sims is not None) else None
+        if session and s is None:
+            await socket.close(code=4404, reason="that simulation has ended")
+            return
+        st = s.state if s else state
+        await socket.send_text(json.dumps({"type": "site", "mode": st.mode, **st.site_public}))
+        if st.latest != "{}":
+            await socket.send_text(st.latest)
+        st.clients.add(socket)
         try:
             while True:
                 await socket.receive_text()  # we don't expect messages; this waits for close
         except WebSocketDisconnect:
             pass
         finally:
-            state.clients.discard(socket)
+            st.clients.discard(socket)
 
     app.mount("/static", StaticFiles(directory=WEB), name="static")
     return app

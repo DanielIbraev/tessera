@@ -61,6 +61,12 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
   Pis run Bookworm (Python 3.11): keep nodes/ and what it imports 3.11-compatible.
 - server/api: FastAPI, pushes tracks to the browser over a WebSocket
 - server/playback.py: pausable data clock for sim/replay (POST /api/playback)
+- server/sessions.py: the home site (Springfield College, config "name") plus simulations
+  anywhere: one simulated day built once, moved to a visitor's place (Site.moved_to keeps
+  every ENU offset; relocate() moves the detections), each with its own pipeline and clock,
+  capped (--max-sims, default 3), ended after 2 idle minutes, reviews kept in memory only.
+  The API takes ?session=<id>. server/geocode.py: place search (Nominatim, 1 req/s, cached;
+  "lat, lon" parsed locally)
 - web: the console (CesiumJS map, track list, inspector, event timeline; intro.js is the
   start-up animation). The server stamps the page's file links with a version so browsers
   never mix old and new files. Every element must be driven by data or do something;

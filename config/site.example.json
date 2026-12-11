@@ -1,5 +1,6 @@
 {
   "_note": "Template. Copy to config/site.json (gitignored) and put in your real sensor positions. Positions here are rough placeholders around the campus origin. heading/tilt are phone-compass guesses until the calibration tool replaces them. The geofence is a placeholder square: redraw it over the athletic fields.",
+  "name": "Springfield College",
   "origin": {"lat": 42.10, "lon": -72.56, "alt_m": 60},
   "sensors": [
     {"id": "adsb-1", "type": "adsb", "label": "ADS-B receiver (Pi 1)", "lat": 42.10, "lon": -72.56, "alt_m": 75},

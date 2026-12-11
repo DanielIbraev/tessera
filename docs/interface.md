@@ -51,6 +51,8 @@ transform and opacity and are off when the system asks for reduced motion.
 | Element | What drives it | What it does |
 | --- | --- | --- |
 | Logo | static, with the subtitle "Airspace picture" | nothing |
+| Site | the site's `name` (config/site.json; Springfield College) or, in a simulation elsewhere, the place picked | click opens the Site panel |
+| Site panel | what this picture is (the home site and its source, or "Simulation at ..."). A search box: an address, a place or "lat, lon", looked up with `GET /api/geocode` (OpenStreetMap Nominatim; coordinates are read by the server itself), up to five matches with their coordinates. "Simulate at the map centre". In a simulation, "Back to Springfield College" | a match or the map centre starts a simulation there (`POST /api/sim`) on a page of its own, `/?sim=lat,lon,ground&name=`, which can be shared. The ground height comes from the map's terrain. Esc or a click outside closes it |
 | Source | `mode` from `/api/config`: Simulation, Replay or Live, with a dot that pulses while data is flowing in sim and live. Live only, a badge from snapshot `intake.signed`: SIGNED (green) when only messages signed with a sensor's own key are accepted, UNSIGNED (orange) when there are no keys on file | hover explains the badge |
 | Data time · UTC | snapshot `ts`, in UTC | nothing. It freezes when playback is paused |
 | Alerts | snapshot tracks whose status is Suspect (after privacy masks), or "clear". The segment turns red with a pulsing underline while it's above zero | click sets the track list's filter to Suspect |

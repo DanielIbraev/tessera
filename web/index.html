@@ -16,6 +16,11 @@
       <img src="/static/mark.svg" alt="" width="20" height="20">
       <div class="bw"><span class="word">TESSERA</span><span class="tag">Airspace picture</span></div>
     </div>
+    <button id="site-btn" class="seg site" type="button" aria-expanded="false"
+            title="The place this picture is of. Click to simulate somewhere else">
+      <span class="lbl">Site</span>
+      <span class="val"><span id="site-name">-</span><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg></span>
+    </button>
     <div class="seg" title="Where the data comes from">
       <span class="lbl">Source</span>
       <span id="mode" class="val"><i></i><span id="mode-text">connecting</span><span id="intake-badge" class="badge" hidden></span></span>
@@ -175,6 +180,23 @@
     </section>
   </footer>
   <div id="tip" class="tip" hidden></div>
+  <div id="site-pop" class="popover site-pop" hidden>
+    <h3>Site</h3>
+    <p id="site-now" class="note"></p>
+    <button id="site-home" class="btn wide" type="button" hidden></button>
+    <div id="site-sim">
+      <form id="site-form" class="site-form">
+        <input id="site-q" type="search" placeholder="Address, place or lat, lon" autocomplete="off" maxlength="200">
+        <button class="btn" type="submit">Search</button>
+      </form>
+      <p id="site-msg" class="note warn" hidden></p>
+      <ul id="site-results" class="site-results"></ul>
+      <button id="site-centre" class="btn wide" type="button">Simulate at the map centre</button>
+      <small>Runs the simulator there: made-up traffic, spoofs and drones, laid out around that
+        place the way the sensors sit on campus. Typed places are looked up with OpenStreetMap
+        Nominatim (&copy; OpenStreetMap contributors); coordinates aren't sent anywhere.</small>
+    </div>
+  </div>
 
   <!-- deferred and in this order: the start-up animation begins while CesiumJS 1.148
        (about 4 MB, from Cesium's official CDN) is still downloading -->

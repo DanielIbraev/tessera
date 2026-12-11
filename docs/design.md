@@ -40,6 +40,7 @@ identifying people (the camera never keeps frames, the microphone never keeps au
 | Rogue client on the network | Publish fake detections | Broker password and ACL; signature | Refused and alerted (tested) |
 | Stolen Pi | Its own key and password | Revoke that one key and user; other Pis unaffected | Manual today |
 | Replay of recorded traffic | Re-send captured signed messages | Signature cache and clock window | Refused (tested) |
+| Public visitor | Start simulations, click review buttons, search places | At most 3 simulations, each ended after 2 idle minutes; reviews in a simulation stay in memory, never in the audit log; place search rate-limited to 1 a second | Built |
 | Pi with a wrong clock | Misplaces every detection in time | Clock offset per sensor, shown in the console | Warned; refused past 120 s |
 
 Not defended: jamming (receive-only; it shows as a sensor going quiet, which the console

@@ -20,37 +20,16 @@ from server.api.app import AppState, broadcast, create_app
 from server.common.site import ROOT, load_site
 from server.pipeline import Pipeline
 from server.playback import PlayClock
-from server.sources import (CALIBRATION_PATH, camera_from_site, extra_cameras_from_site, load_rssi_model, sim_detections,
-                            sim_truth)
+from server.sessions import SimSessions, build_sim_base, public_site, sim_pipeline
+from server.sources import CALIBRATION_PATH, camera_from_site, extra_cameras_from_site, load_rssi_model
 
 
 def build_sim(args, site):
-    """A simulated day, with a camera calibrated on a *different* simulated day and a
-    signal model fitted on a clean day, the way it will work for real."""
-    from server.trust.calibrate import auto_calibrate
-    from server.trust.evaluate import fit_rssi_on_clean_day
-    from server.trust.sim import simulate
-    from server.trust.sim_drones import add_drones
-
-    sim = simulate(args.seed)
-    start_ms = int(time.time() * 1000) - int(args.start_at * 1000)
-    drone_detections, drone_key = add_drones(sim, site, start_ms, args.seed)  # before sim_detections
-    print("calibrating the simulated camera on a previous simulated day...")
-    phone_camera, _ = camera_from_site(site)
-    calib = auto_calibrate(simulate(args.seed + 100).frames, phone_camera)
-    print(f"  camera: {calib.summary()}")
-    rssi = fit_rssi_on_clean_day(args.seed)
-    detections = sorted(sim_detections(sim, site, start_ms) + drone_detections, key=lambda d: d["ts"])
-    truth = sim_truth(sim)
-    key = {}
-    callsign_of = {d["id_hint"]: d.get("callsign") for d in detections if d.get("id_hint")}
-    for icao, kind in truth.items():
-        key[icao] = {"kind": kind, "callsign": callsign_of.get(icao)}
-    key.update(drone_key)
+    """The home site's simulated day (see server/sessions.py)."""
+    base = build_sim_base(args.seed, site, args.start_at)
+    key = base.answer_key
     print("answer key (spoofed aircraft):", ", ".join(f"{v['callsign'] or k}={v['kind']}" for k, v in key.items()))
-    pipeline = Pipeline(site, rssi_model=rssi, camera=calib.camera, camera_calibrated=True, mode="sim")
-    pipeline.calibration_info = calib.summary()
-    return pipeline, detections, key
+    return sim_pipeline(base), base.detections, key, base
 
 
 async def play(detections, pipeline, clock, gate=None):
@@ -112,6 +91,8 @@ def main(argv=None):
     ap.add_argument("--no-loop", action="store_true")
     ap.add_argument("--require-signed", action="store_true",
                     help="live: refuse unsigned messages even before any key is on file")
+    ap.add_argument("--max-sims", type=int, default=3,
+                    help="visitors may simulate at a place of their choice; at most this many at once (0: off)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args(argv)
@@ -122,12 +103,13 @@ def main(argv=None):
     except ImportError:
         pass
     site = load_site()
-    print(f"site: {site.source_path}")
+    print(f"site: {site.name or 'unnamed'} ({site.source_path})")
     answer_key = None
+    sim_base = None
     detections = []
     if args.source == "sim":
         args.start_at = 300.0 if args.start_at is None else args.start_at
-        pipeline, detections, answer_key = build_sim(args, site)
+        pipeline, detections, answer_key, sim_base = build_sim(args, site)
     else:
         camera, calibrated = camera_from_site(site)
         rssi = load_rssi_model()
@@ -152,23 +134,16 @@ def main(argv=None):
         clock = PlayClock(detections[0]["ts"] / 1000.0 + args.start_at, speed=args.speed,
                           loop=not args.no_loop)
 
-    site_public = site.public_dict()
-    if pipeline.camera is not None:  # show where the camera really points
-        h, t, r = pipeline.camera.angles
-        for s in site_public["sensors"]:
-            if s.get("type") == "camera":
-                info = pipeline.calibration_info or {}
-                s.update(heading_deg=round(h, 2), tilt_deg=round(t, 2),
-                         hfov_deg=round(pipeline.camera.hfov_deg, 2),
-                         calibrated=pipeline.camera_calibrated,
-                         calibration={k: info[k] for k in ("median_error_deg", "n_inliers", "rms_px")
-                                      if k in info} or None)
+    site_public = public_site(site, pipeline)
     from server.audit import AuditLog
     pipeline.audit = AuditLog()  # operators' reviews of alerts: data/audit/<date>.jsonl
     state = AppState(site_public=site_public, mode=args.source,
                      cesium_token=os.getenv("CESIUM_ION_TOKEN", ""), answer_key=answer_key,
                      clock=clock, track_history=pipeline.track_history,
                      review=pipeline.review, audit=pipeline.audit)
+    sims = SimSessions(site, seed=args.seed, max_sessions=args.max_sims,
+                       cesium_token=state.cesium_token)
+    sims.base = sim_base  # in sim mode the home's day is reused; otherwise built when first asked for
 
     # Every detection passes the intake gate (server/ingest/gate.py). Live, with keys in
     # config/node_keys.json, only signed messages get through; recordings and the
@@ -205,13 +180,16 @@ def main(argv=None):
         else:
             tasks.append(asyncio.create_task(play(detections, pipeline, clock, gate)))
         tasks.append(asyncio.create_task(ticker(state, pipeline, mqtt_client, clock, gate)))
+        tasks.append(asyncio.create_task(sims.sweep_forever()))
         yield
         for t in tasks:
             t.cancel()
+        for sid in list(sims.sessions):
+            sims.stop(sid)
 
     import uvicorn
     print(f"open http://{args.host}:{args.port}")
-    uvicorn.run(create_app(state, lifespan=lifespan), host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(create_app(state, lifespan=lifespan, sims=sims), host=args.host, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":
