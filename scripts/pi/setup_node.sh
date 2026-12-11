@@ -144,7 +144,9 @@ print_next_steps() {
   step "Next steps for the $role Pi"
   if [ "$env_filled" = no ]; then
     info "- Edit $REPO_DIR/.env: MQTT_HOST is the laptop's Tailscale name or 100.x.y.z"
-    info "  address. Add MQTT_USER and MQTT_PASSWORD if the broker has a password."
+    info "  address. MQTT_USER and MQTT_PASSWORD come from the laptop's"
+    info "  config/mosquitto/credentials.txt, TESSERA_NODE_KEY from"
+    info "  python -m server.common.signing new-key <this Pi's sensor ids>."
   fi
   if ! command -v tailscale >/dev/null 2>&1; then
     info "- Install Tailscale and run: sudo tailscale up  (nodes/README.md step 3)"
@@ -284,9 +286,14 @@ main() {
 # MQTT_HOST: the laptop's Tailscale name or 100.x.y.z address.
 MQTT_HOST=CHANGE_ME
 MQTT_PORT=1883
-# Once the broker has a password, put the same values here as in the laptop's .env.
+# This Pi's line from the laptop's config/mosquitto/credentials.txt (scripts/mqtt_setup.sh).
 MQTT_USER=
 MQTT_PASSWORD=
+# With TLS (mqtt_setup.sh --tls): copy the laptop's config/mosquitto/certs/ca.crt here,
+# set MQTT_PORT=8883 and point this at it.
+MQTT_TLS_CA=
+# This Pi's signing key, from: python -m server.common.signing new-key <its sensor ids>
+TESSERA_NODE_KEY=
 EOF
     chmod 600 .env  # only user pi can read it
     info "wrote a stub with no secrets in it"

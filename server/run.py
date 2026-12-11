@@ -53,7 +53,7 @@ def build_sim(args, site):
     return pipeline, detections, key
 
 
-async def play(detections, pipeline, clock):
+async def play(detections, pipeline, clock, gate=None):
     """Feed recorded/simulated detections as the play clock reaches them. Loops forever
     when the clock's `loop` is set, shifting timestamps so time keeps moving forward."""
     if not detections:
@@ -67,7 +67,9 @@ async def play(detections, pipeline, clock):
             while clock.now() < ts:
                 gap = (ts - clock.now()) / clock.speed
                 await asyncio.sleep(0.1 if clock.paused else min(max(gap, 0.0), 0.1))
-            pipeline.ingest({**d, "ts": d["ts"] + offset_ms} if offset_ms else d)
+            msg = {**d, "ts": d["ts"] + offset_ms} if offset_ms else d
+            if gate is None or gate.check(msg, int(clock.now() * 1000)) is None:
+                pipeline.ingest(msg)
         if not clock.loop:
             print("replay finished")
             return
@@ -75,13 +77,18 @@ async def play(detections, pipeline, clock):
         print("replay looping")
 
 
-async def ticker(state, pipeline, mqtt_client=None, clock=None):
+async def ticker(state, pipeline, mqtt_client=None, clock=None, gate=None):
     from server.common import bus
     while True:
         await asyncio.sleep(0.5)
         t0 = time.perf_counter()
         pipeline.tick(clock.now() if clock is not None else None)
+        if gate is not None:
+            for e in gate.events:  # refused messages become alerts
+                pipeline.intake_alert(e)
+            gate.events.clear()
         snap = pipeline.snapshot()
+        snap["intake"] = gate.summary() if gate is not None else None
         # how long fusion took (tracker, trust, threat, snapshot): shown in the top bar
         snap["stats"]["fusion_ms"] = round((time.perf_counter() - t0) * 1000, 1)
         snap["playback"] = clock.state() if clock is not None else None
@@ -103,6 +110,8 @@ def main(argv=None):
                     help="skip this many seconds into the data (sim default 300)")
     ap.add_argument("--seed", type=int, default=0, help="which simulated day")
     ap.add_argument("--no-loop", action="store_true")
+    ap.add_argument("--require-signed", action="store_true",
+                    help="live: refuse unsigned messages even before any key is on file")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args(argv)
@@ -154,9 +163,25 @@ def main(argv=None):
                          calibrated=pipeline.camera_calibrated,
                          calibration={k: info[k] for k in ("median_error_deg", "n_inliers", "rms_px")
                                       if k in info} or None)
+    from server.audit import AuditLog
+    pipeline.audit = AuditLog()  # operators' reviews of alerts: data/audit/<date>.jsonl
     state = AppState(site_public=site_public, mode=args.source,
                      cesium_token=os.getenv("CESIUM_ION_TOKEN", ""), answer_key=answer_key,
-                     clock=clock, track_history=pipeline.track_history)
+                     clock=clock, track_history=pipeline.track_history,
+                     review=pipeline.review, audit=pipeline.audit)
+
+    # Every detection passes the intake gate (server/ingest/gate.py). Live, with keys in
+    # config/node_keys.json, only signed messages get through; recordings and the
+    # simulator are checked against the message contract and the play clock.
+    from server.common.signing import load_keys
+    from server.ingest.gate import Gate
+    if args.source == "live":
+        gate = Gate(load_keys(), require_signed=True if args.require_signed else None)
+        print(f"intake: {'signed messages only' if gate.require_signed else 'UNSIGNED messages accepted (no keys in config/node_keys.json)'}")
+    else:
+        # Recordings and the simulator jump ahead with --start-at, feeding earlier data at
+        # once: that is fast-forwarding, not a Pi with a wrong clock.
+        gate = Gate(check_clock=False)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -166,16 +191,20 @@ def main(argv=None):
             from server.common import bus
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue = asyncio.Queue()
+            # receive time is stamped in the MQTT thread, before any queueing delay
             mqtt_client = bus.connect("tessera-server", subscribe=[bus.DETECTIONS],
-                                      on_message=lambda topic, msg: loop.call_soon_threadsafe(queue.put_nowait, msg))
+                                      on_message=lambda topic, msg: loop.call_soon_threadsafe(
+                                          queue.put_nowait, (msg, int(time.time() * 1000))))
 
             async def consume():
                 while True:
-                    pipeline.ingest(await queue.get())
+                    msg, received_ms = await queue.get()
+                    if gate.check(msg, received_ms) is None:
+                        pipeline.ingest(msg)
             tasks.append(asyncio.create_task(consume()))
         else:
-            tasks.append(asyncio.create_task(play(detections, pipeline, clock)))
-        tasks.append(asyncio.create_task(ticker(state, pipeline, mqtt_client, clock)))
+            tasks.append(asyncio.create_task(play(detections, pipeline, clock, gate)))
+        tasks.append(asyncio.create_task(ticker(state, pipeline, mqtt_client, clock, gate)))
         yield
         for t in tasks:
             t.cancel()

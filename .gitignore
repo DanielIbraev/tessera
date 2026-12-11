@@ -39,3 +39,10 @@ nodes/acoustic/acoustic.json
 # generated per site by server.trust.cli
 config/camera_calibration.json
 config/rssi_model.json
+
+# broker passwords, access list and TLS keys (scripts/mqtt_setup.sh)
+config/mosquitto/
+# node signing keys (python -m server.common.signing new-key ...)
+config/node_keys.json
+# operators' alert reviews (server/audit.py)
+data/audit/

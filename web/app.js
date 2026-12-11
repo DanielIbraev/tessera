@@ -6,7 +6,7 @@
 
 const COLOR = {
   trusted: "#42d6c2", checking: "#f2b33d", suspect: "#ff4d4d", noid: "#8d99a6",
-  sensor: "#6ea8fe", zone: "#c792ea", ink: "#e9eef2", bg: "#07090b",
+  sensor: "#6ea8fe", zone: "#c792ea", intake: "#ff8a3d", ink: "#e9eef2", bg: "#07090b",
 };
 // One monospace for everything that is data, in the panels and on the map alike. Read
 // from the stylesheet so the two can't drift apart; the system sans is only for sentences.
@@ -31,8 +31,10 @@ const CHECK_REASON = {
   altitude: "its two altitude readings disagree far more than other aircraft's around it",
   camera: "the camera looked where it claims to be and saw nothing there",
 };
-const EVENT_KINDS = [["spoof_suspected", "Spoof"], ["cleared", "Cleared"], ["geofence", "Zone"], ["unidentified", "Unknown"]];
-const EVENT_COLOR = { spoof_suspected: COLOR.suspect, cleared: COLOR.trusted, geofence: COLOR.zone, unidentified: COLOR.checking };
+const EVENT_KINDS = [["spoof_suspected", "Spoof"], ["cleared", "Cleared"], ["geofence", "Zone"], ["unidentified", "Unknown"],
+  ["intake", "Intake"]];
+const EVENT_COLOR = { spoof_suspected: COLOR.suspect, cleared: COLOR.trusted, geofence: COLOR.zone, unidentified: COLOR.checking,
+  intake: COLOR.intake };
 const LAYERS = [
   ["trails", "Trails", "Where each track was over the last 60 s"],
   ["leaders", "Heading lines", "Where each aircraft will be in 60 s"],
@@ -543,7 +545,7 @@ function setSite(site) {
   if (S.site) return;
   S.site = site;
   const v = S.viewer;
-  $("mode").lastChild.textContent = { sim: "Simulation", replay: "Replay", live: "Live" }[site.mode] || site.mode;
+  $("mode-text").textContent = { sim: "Simulation", replay: "Replay", live: "Live" }[site.mode] || site.mode;
   $("mode").className = `val ${site.mode}`;
   const o = site.origin;
   S.groundHeight = v.terrainProvider instanceof Cesium.EllipsoidTerrainProvider ? 0 : o.alt_m;
@@ -1756,8 +1758,12 @@ function stopFollow() {
 // Wi-Fi) the sensor that noticed it.
 function openEvent(kind, trackId, sensorId) {
   if (trackId && S.tracks.has(trackId)) select("track", trackId, { reveal: true });
-  else if (kind === "unidentified" && sensorById(sensorId)) select("sensor", sensorById(sensorId).id);
+  else if (opensSensor(kind, sensorId)) select("sensor", sensorById(sensorId).id);
 }
+// An alert with no track opens the sensor it's about: the camera that saw something no
+// broadcast explains, or the sensor whose messages the intake gate refused.
+const opensSensor = (kind, sensorId) => (kind === "unidentified" || (kind === "intake" && !!sensorId))
+  && !!sensorById(sensorId);
 const sensorById = (id) => (S.site.sensors || []).find((s) => s.id === id)
   || (id === undefined || id === null ? S.cameraSensor : null);
 
@@ -1847,16 +1853,19 @@ function renderTop() {
     if (S.fusionHist.length > 120) S.fusionHist.shift();  // a minute at two updates a second
   }
   renderFusionSpark();
+  renderIntakeBadge();
   const suspects = shownTracks().filter((t) => status(t) === "suspect").length;
   $("alerts").classList.toggle("hot", suspects > 0);
   if (S.lastSuspects != null && suspects > S.lastSuspects) flash($("alerts"), "::before", 900);
   S.lastSuspects = suspects;
   $("alert-n").textContent = suspects;
   $("alert-sub").textContent = suspects ? (suspects === 1 ? "suspect" : "suspects") : "clear";
+  const intake = (snap.intake && snap.intake.sensors) || {};
   const chips = (snap.sensors || []).map((s) => {
-    const b = el("button", `chip${selected("sensor", s.id) ? " on" : ""}`);
+    const warn = intakeWarning(intake[s.id]);
+    const b = el("button", `chip${selected("sensor", s.id) ? " on" : ""}${warn ? " warn" : ""}`);
     b.type = "button";
-    b.title = `${s.id}: ${sensorStatusText(s)}. Click for details.`;
+    b.title = `${s.id}: ${sensorStatusText(s)}${warn ? `. ${warn}` : ""}. Click for details.`;
     b.append(el("i", `dot ${s.status}`), el("span", null, s.id.toUpperCase()),
       el("span", "st", s.status === "live" ? `${fmtNum(s.rate, s.rate < 10 ? 1 : 0)}/s` : sensorWord(s.status)));
     b.addEventListener("click", () => select("sensor", s.id));
@@ -1874,6 +1883,23 @@ function renderFusionSpark() {
   g.replaceChildren(svg("polyline", { points: pts.join(" "), class: hot ? "hot" : "" }),
     svg("circle", { cx: W - 1.5, cy: pts[pts.length - 1].split(",")[1], r: 1.6, class: hot ? "hot" : "" }));
   $("fusion").classList.toggle("hot", hot);
+}
+// What the intake gate says is wrong with a sensor, in a few words, or null.
+function intakeWarning(i) {
+  if (!i) return null;
+  if (i.clock_ok === false) return `Its clock is ${fmtNum(Math.abs(i.clock_offset_s), 1)} s ${i.clock_offset_s > 0 ? "fast" : "slow"}`;
+  const refused = Object.values(i.rejected || {}).reduce((a, n) => a + n, 0);
+  return refused ? `${fmtNum(refused)} of its messages were refused` : null;
+}
+// The source badge: whether live messages must be signed.
+function renderIntakeBadge() {
+  const i = S.snap && S.snap.intake, b = $("intake-badge");
+  b.hidden = !(i && S.snap.mode === "live");
+  if (b.hidden) return;
+  b.textContent = i.signed ? "SIGNED" : "UNSIGNED";
+  b.className = `badge ${i.signed ? "ok" : "warn"}`;
+  b.title = i.signed ? "Only messages signed with a sensor's own key are accepted"
+    : "No keys on file (config/node_keys.json): anyone who can reach the broker could send detections";
 }
 const sensorWord = (st) => ({ live: "Live", stale: "Stale", offline: "Offline", not_seen: "Not heard" }[st] || st);
 function sensorStatusText(s) {
@@ -1967,6 +1993,8 @@ function renderNote() {
 function renderInspector() {
   const box = $("inspector");
   if (!S.sel || !S.snap) { box.replaceChildren(); return; }
+  const typing = document.activeElement;
+  if (typing && box.contains(typing) && typing.tagName === "INPUT") return;  // don't wipe what they're typing
   if (S.acquire && !box.hidden) {
     S.acquire = false;
     flash(box, "::before", 650);
@@ -2037,6 +2065,8 @@ function trackInspector(t) {
     button(S.follow ? "Unfollow" : "Follow", "Keep the map centered on this track", () => toggleFollow(t.id), S.follow),
     button("Zoom to", "Fly the map to this track", () => { stopFollow(); zoomTo(t.id); renderInspector(); renderNote(); }));
   out.push(actions);
+  const rv = reviewSection(S.snap.alerts.filter((a) => a.track_id === t.id && a.kind !== "cleared"));
+  if (rv) out.push(rv);
 
   out.push(section("Kinematics", null, kv([
     ["Altitude", fmt("alt", t.alt_m)],
@@ -2187,7 +2217,102 @@ function sensorInspector(s) {
     sect.append(el("p", "note", "Listens for a rotor's whine: a tone with a ladder of overtones. It hears small drones a few hundred meters away, Remote ID or not. Only numbers leave the Pi, never the audio."));
     out.push(sect);
   }
+  const i = S.snap.intake && S.snap.intake.sensors && S.snap.intake.sensors[s.id];
+  if (i) out.push(intakeSection(i));
+  const rv = reviewSection(S.snap.alerts.filter((a) => !a.track_id && a.sensor_id === s.id));
+  if (rv) out.push(rv);
   return out;
+}
+
+// Review: an operator's decision on each alert about what's selected. Acknowledge
+// (looking at it), Confirm (the alert was right) or Dismiss with a reason. Every
+// decision goes to the audit log with the operator's name (server/audit.py); a spoof
+// alert dismissed as a false alarm becomes a labelled example for the trust layer.
+const NEEDS_REVIEW = new Set(["spoof_suspected", "intake"]);  // alerts someone should decide on
+const REVIEW_WORD = { ack: "Acknowledged", confirm: "Confirmed", dismiss: "Dismissed" };
+const DISMISS_REASONS = ["false alarm", "duplicate", "test or exercise", "known and expected", "other"];
+function reviewSection(alerts) {
+  if (!alerts.length) return null;
+  const open = alerts.filter((a) => !a.review).length;
+  const sect = section("Review", open ? `${open} to review` : "all reviewed");
+  const who = el("input", "operator");
+  who.placeholder = "Your name or initials";
+  who.value = localStorage.getItem("tessera.operator") || "";
+  who.maxLength = 40;
+  who.setAttribute("aria-label", "Operator name, recorded with each decision");
+  who.addEventListener("change", () => localStorage.setItem("tessera.operator", who.value.trim()));
+  sect.append(who);
+  for (const a of alerts.slice(0, 4)) {
+    const row = el("div", `review${a.review ? ` done r-${a.review.action}` : ""}`);
+    row.append(el("div", "what", `${fmtTime(a.ts)}Z  ${alertText(a)}`));
+    if (a.review) {
+      const r = a.review;
+      row.append(el("div", "verdict", `${REVIEW_WORD[r.action]} by ${r.by} at ${fmtTime(r.at)}Z${r.reason ? `: ${r.reason}` : ""}${r.note ? `. ${r.note}` : ""}`));
+    }
+    const bar = el("div", "actions");
+    const send = (action, reason) => submitReview(a, action, reason, row);
+    bar.append(
+      button("Acknowledge", "I'm looking at it", () => send("ack")),
+      button("Confirm", a.kind === "spoof_suspected" ? "It really is a spoof" : "The alert was right", () => send("confirm")),
+      button("Dismiss…", "The alert was wrong or not worth acting on: pick why", () => {
+        S.reviewOpen = S.reviewOpen === a.id ? null : a.id;
+        renderInspector();
+      }, S.reviewOpen === a.id));
+    row.append(bar);
+    if (S.reviewError && S.reviewError.id === a.id) row.append(el("p", "note warn", S.reviewError.text));
+    if (S.reviewOpen === a.id) {
+      const why = el("div", "actions reasons");
+      const note = el("input", "note-in");
+      note.placeholder = "Note (optional)";
+      note.maxLength = 500;
+      for (const r of DISMISS_REASONS) why.append(button(r, r === "false alarm" ? "The aircraft was genuine: the trust layer got it wrong" : `Dismiss: ${r}`,
+        () => send("dismiss", r)));
+      row.append(note, why);
+    }
+    sect.append(row);
+  }
+  if (alerts.length > 4) sect.append(el("p", "note", `${alerts.length - 4} older alerts are in the event log.`));
+  return sect;
+}
+async function submitReview(a, action, reason, row) {
+  const by = (localStorage.getItem("tessera.operator") || "").trim();
+  const err = (text) => { S.reviewError = { id: a.id, text }; renderInspector(); };  // kept across redraws
+  if (!by) return err("Type your name or initials above first: every decision is recorded with who made it.");
+  const noteIn = row.querySelector(".note-in");
+  try {
+    const res = await fetch(`/api/alerts/${encodeURIComponent(a.id)}/review`, { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, by, reason, note: noteIn ? noteIn.value : null }) });
+    const body = await res.json();
+    if (!res.ok) return err(body.detail || `The server refused it (${res.status})`);
+    a.review = body.review;  // shown now; the next snapshot carries it too
+    S.reviewOpen = S.reviewError = null;
+    S.eventsKey = null;
+    renderInspector();
+    renderEvents();
+  } catch (e) {
+    err("Couldn't reach the server");
+  }
+}
+
+// What the intake gate (server/ingest/gate.py) let through and refused, and this
+// sensor's clock against the server's.
+const REFUSAL = { contract: "Broke the message contract", unsigned: "Not signed", "unknown sensor": "No key for this sensor",
+  "bad signature": "Bad signature", replayed: "Replayed copy", clock: "Timestamp far off" };
+function intakeSection(i) {
+  const refused = Object.entries(i.rejected || {});
+  const signed = S.snap.intake.signed;
+  const sect = section("Intake", signed ? "signed" : "contract checked", kv([
+    ["Accepted", fmtNum(i.accepted)],
+    ...refused.map(([r, n]) => [REFUSAL[r] || r, fmtNum(n), "Refused, never reached the tracker"]),
+    ["Clock offset", i.clock_offset_s == null ? "measuring" : `${i.clock_offset_s >= 0 ? "+" : ""}${fmtNum(i.clock_offset_s * 1000, 0)} ms`,
+      "This sensor's timestamps minus the time the server received them (network delay makes it a little negative)"],
+    ["Clock jitter", i.clock_spread_s == null ? null : `±${fmtNum(i.clock_spread_s * 1000, 0)} ms`],
+  ], "kv list"));
+  if (i.clock_ok === false) sect.append(el("p", "note warn",
+    "This sensor's clock is off. Fusion lines detections up by time, so its reports land in the wrong place. On the Pi: timedatectl, and check that NTP is on."));
+  if (i.last_problem && refused.length) sect.append(el("p", "note warn", `Last refused: ${i.last_problem}`));
+  return sect;
 }
 
 // ---------- charts ----------
@@ -2261,9 +2386,9 @@ function chart({ key, points, yMin, yMax, ticks, refs = [], fmtY, readoutUnit = 
 function renderEvents() {
   const alerts = S.snap ? S.snap.alerts.filter(alertShown) : [];
   const label = Object.fromEntries(EVENT_KINDS);
-  const canGo = (a) => !!((a.track_id && S.tracks.has(a.track_id)) || (a.kind === "unidentified" && sensorById(a.sensor_id)));
+  const canGo = (a) => !!((a.track_id && S.tracks.has(a.track_id)) || opensSensor(a.kind, a.sensor_id));
   // rebuilding 200 rows each snapshot was most of this panel's cost: only when they change
-  const key = `${S.privacy}|${alerts.length}|${alerts.length ? alerts[0].ts : 0}|${alerts.map((a) => (canGo(a) ? 1 : 0)).join("")}`;
+  const key = `${S.privacy}|${alerts.length}|${alerts.length ? alerts[0].ts : 0}|${alerts.map((a) => `${canGo(a) ? 1 : 0}${a.review ? a.review.action[0] + a.review.at : ""}`).join("")}`;
   if (key === S.eventsKey) {
     renderTimeline();
     return;
@@ -2281,10 +2406,17 @@ function renderEvents() {
     li.title = go ? "Click to open" : "This track is no longer in view";
     li.append(el("time", null, `${fmtTime(a.ts)}Z`), el("span", `kind k-${a.kind}`, label[a.kind] || a.kind),
       el("span", "msg", alertText(a)));
+    if (a.review) {
+      const r = a.review;
+      const tag = el("span", `rv r-${r.action}`, REVIEW_WORD[r.action].toUpperCase());
+      tag.title = `${REVIEW_WORD[r.action]} by ${r.by} at ${fmtTime(r.at)}Z${r.reason ? `: ${r.reason}` : ""}${r.note ? `. ${r.note}` : ""}`;
+      li.append(tag);
+    } else if (NEEDS_REVIEW.has(a.kind)) li.classList.add("open");
     return li;
   });
   $("event-list").replaceChildren(...rows);
-  $("event-count").textContent = rows.length ? `${rows.length} kept` : "";
+  const toReview = alerts.filter((a) => NEEDS_REVIEW.has(a.kind) && !a.review).length;
+  $("event-count").textContent = rows.length ? `${rows.length} kept${toReview ? ` · ${toReview} to review` : ""}` : "";
   $("event-empty").hidden = rows.length > 0;
   renderTimeline();
 }
@@ -2443,6 +2575,7 @@ function renderTimeline() {
     cleared: (cx, cy) => `M${cx - 3.5} ${cy}a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0`,
     geofence: (cx, cy) => `M${cx - 3.5} ${cy - 3.5}h7v7h-7Z`,
     unidentified: (cx, cy) => `M${cx} ${cy - 4.5}L${cx + 4.5} ${cy + 3.5}H${cx - 4.5}Z`,
+    intake: (cx, cy) => `M${cx - 4} ${cy - 1.5}h8v3h-8Z`,  // a bar: a message refused at the door
   };
   for (const a of alerts) {
     if (!(a.kind in laneOf)) continue;

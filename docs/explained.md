@@ -283,6 +283,55 @@ on a map, and removes every plane within 10 km of Westover Air Reserve Base.
 The logo is four square tiles arranged as a diamond, a small mosaic, with the top tile
 left hollow: the one being checked. Files are in docs/brand.
 
+## Keeping the sensors honest
+
+The trust layer checks what aircraft claim. But the sensors themselves talk to the laptop
+over Wi-Fi, and a system that believed any message on that network could be fooled
+without going near a plane: someone on campus Wi-Fi would just send fake detections.
+Four locks stop that.
+
+1. **A password per Pi, and a list of what each may say.** The message hub (Mosquitto)
+   refuses anyone without a password, and each Pi may only publish its own sensor's
+   messages: the camera Pi can't pretend to be the ADS-B receiver. Only the laptop may
+   publish tracks and alerts. `scripts/mqtt_setup.sh` makes all of it.
+2. **Encryption.** With `--tls` the hub also speaks TLS, so nobody on the network can
+   read or alter messages on the way. (Tailscale encrypts too; this doesn't rely on it.)
+3. **A signature on every message.** Each Pi has its own secret key. It adds a
+   signature to everything it sends, a fingerprint made from the message and the key
+   (HMAC-SHA256). The server recomputes it with its copy of the key; change one digit of
+   the message and the fingerprints no longer match. Without the key you can't make a
+   valid one. A recorded message sent again later is caught too: the server remembers
+   recent signatures and refuses timestamps more than two minutes from its own clock.
+4. **A contract.** Every message must match version 1 of the message rules, written as
+   typed models in `server/common/messages.py` and published as a JSON Schema in
+   `docs/schemas/`. A message with a field out of range, or one that should never exist
+   (a pilot's location, audio), is refused before the tracker sees it.
+
+Refused messages don't vanish quietly: they show up as an orange "Intake" alert, so an
+attack on the sensors is itself something the operator sees.
+
+The same gate also watches each Pi's clock. Fusion lines up a camera frame and an
+ADS-B position by their timestamps, so a Pi whose clock is one second off puts a jet
+250 m from where it really was. The server compares each message's timestamp with
+when it arrived; a sensor more than half a second off gets an orange outline and a
+note saying to check its time sync.
+
+## Who decided what
+
+An alert is a question for a person: is this a spoof or not? The inspector has a Review
+section where the operator acknowledges an alert, confirms it, or dismisses it with a
+reason (false alarm, duplicate, an exercise, known and expected). Each decision is
+saved with the operator's name and the time, one line added to a file per day in
+`data/audit/`, never edited. Two things come out of that:
+
+- A record. Later you can see who looked at what, when, and why it was let go.
+- Labels. A spoof alert dismissed as a false alarm is a real aircraft the trust layer
+  got wrong; a confirmed one is a real spoof. `python -m server.audit labels` turns the
+  decisions into a table, the first real-world answer key the trust layer has had.
+
+The name is typed, not a login, so it records who said they decided, not proof of it.
+A real deployment would put sign-in in front of the console.
+
 ## Three ways to run it
 
 Simulation, no hardware and no accounts needed. A made-up half hour over campus with 14
@@ -298,9 +347,12 @@ Replay real planes recorded from the free adsb.lol feed, four times faster than 
 python -m server.run --source replay --file data/samples/adsb_lol_2026-12-10_sample.jsonl.gz --speed 4
 ```
 
-Live, once Docker Desktop is installed (it runs the message hub and the database):
+Live, once Docker Desktop is installed (it runs the message hub and the database). The
+hub won't start until it has passwords, so run the setup script once first (see
+docs/first-day.md):
 
 ```bash
+scripts/mqtt_setup.sh                    # add PI:TYPE pairs and --tls HOST when the Pis exist
 docker compose up -d
 python -m server.ingest.adsb_feed        # real planes from the public feed, until the Pis arrive
 python -m server.run --source live

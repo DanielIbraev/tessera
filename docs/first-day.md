@@ -45,10 +45,25 @@ manual version of every step.
         - "127.0.0.1:1883:1883"
         - "100.x.y.z:1883:1883"
   ```
-- [ ] Turn on a broker password (`allow_anonymous false` and a password file in
-  `config/mosquitto.conf`). Put the user and password in the laptop's `.env` as
-  `MQTT_USER` and `MQTT_PASSWORD`, then restart the broker so it reads both changes:
-  `docker compose up -d --force-recreate mqtt`.
+- [ ] Lock the broker (it refuses to start until this is done). One line per Pi, naming
+  the sensor types it runs, and `--tls` with the laptop's Tailscale name for encryption:
+  ```bash
+  scripts/mqtt_setup.sh --tls laptop.your-tailnet.ts.net \
+    tessera-adsb:adsb tessera-cam:camera tessera-rid:remoteid,acoustic
+  ```
+  It writes `config/mosquitto/` (gitignored): passwords, an access list (each Pi may only
+  publish its own sensors' detections), certificates, and `credentials.txt` saying which
+  user and password goes in which `.env`. Put the `tessera-server` line in the laptop's
+  `.env`, then `docker compose up -d --force-recreate mqtt`.
+- [ ] Make a signing key for each Pi, naming the sensor ids it runs:
+  ```bash
+  python -m server.common.signing new-key adsb-1
+  python -m server.common.signing new-key cam-1
+  python -m server.common.signing new-key rid-1 mic-1
+  ```
+  Each prints a `TESSERA_NODE_KEY=...` line for that Pi's `.env`. The keys are saved in
+  `config/node_keys.json` (gitignored); once it exists the server refuses unsigned
+  detections, and the console's Source shows SIGNED.
 - [ ] Check it: `python -m server.bench_test --seconds 5`. It should connect and list
   every sensor as "sent nothing". That's expected before the Pis are up.
 
@@ -64,8 +79,10 @@ manual version of every step.
   slow on a Pi Zero. It is safe to run again; a second run updates the code and
   restarts the service.
 - [ ] Do the next steps it prints at the end. On every Pi that means: install Tailscale
-  and run `sudo tailscale up`, put the laptop's Tailscale address and the broker
-  password in `~/tessera/.env`, then start the service:
+  and run `sudo tailscale up`, then fill in `~/tessera/.env`: the laptop's Tailscale
+  name, this Pi's user and password from `credentials.txt`, its `TESSERA_NODE_KEY`, and
+  for TLS `MQTT_PORT=8883` and `MQTT_TLS_CA` pointing at a copy of the laptop's
+  `config/mosquitto/certs/ca.crt`. Then start the service:
   ```bash
   sudo systemctl restart tessera-adsb      # or tessera-camera, tessera-remoteid
   journalctl -u tessera-adsb -f            # its log; Ctrl+C to leave
@@ -114,7 +131,10 @@ easier to fix.
   errors.
 
 If the test says a timestamp is far behind or ahead, that Pi's clock is wrong. Run
-`timedatectl` on it and wait for "System clock synchronized: yes".
+`timedatectl` on it and wait for "System clock synchronized: yes". Once the server is
+running live, each sensor's panel in the console shows its clock offset in
+milliseconds (Intake); a chip outlined orange means a clock more than half a second off
+or messages being refused.
 
 ## 5. Put the sensors in place
 

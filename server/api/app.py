@@ -6,6 +6,9 @@
   GET /api/answer-key   simulation only: which aircraft were really spoofs
   GET /api/tracks/{id}/history   last 5 minutes of one track's trust and altitude
   POST /api/playback    sim/replay only: {"paused": true} or {"speed": 5}
+  POST /api/alerts/{id}/review   an operator's decision: {"action": "ack"|"confirm"|"dismiss",
+                        "by": name, "reason": (dismiss only), "note": optional}
+  GET /api/audit        the latest reviews, newest first
   WS  /ws               a "site" message on connect, then a snapshot twice a second
 """
 
@@ -35,6 +38,8 @@ class AppState:
     answer_key: dict | None = None
     clock: object | None = None  # server.playback.PlayClock in sim/replay, None live
     track_history: object | None = None  # callable: track id -> dict or None
+    review: object | None = None  # callable(alert id, action, by=, reason=, note=) -> alert
+    audit: object | None = None  # server.audit.AuditLog
     clients: set = field(default_factory=set)
 
 
@@ -94,6 +99,23 @@ def create_app(state: AppState, lifespan=None) -> FastAPI:
         except (TypeError, ValueError) as e:
             raise HTTPException(400, str(e))
         return state.clock.state()
+
+    # async so it runs on the event loop, the same thread as the pipeline it changes
+    @app.post("/api/alerts/{alert_id}/review")
+    async def review(alert_id: str, body: dict):
+        if state.review is None:
+            raise HTTPException(409, "reviews are off")
+        try:
+            return state.review(alert_id, body.get("action"), by=body.get("by"),
+                                reason=body.get("reason"), note=body.get("note"))
+        except KeyError:
+            raise HTTPException(404, "no such alert (only the last 200 are kept)")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/audit")
+    def audit(limit: int = 100):
+        return list(state.audit.recent)[:max(1, min(limit, 500))] if state.audit else []
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):

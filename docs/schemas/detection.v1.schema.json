@@ -1,0 +1,916 @@
+{
+  "$defs": {
+    "AdsbPosition": {
+      "additionalProperties": true,
+      "properties": {
+        "v": {
+          "const": 1,
+          "default": 1,
+          "title": "V",
+          "type": "integer"
+        },
+        "sensor_id": {
+          "minLength": 1,
+          "title": "Sensor Id",
+          "type": "string"
+        },
+        "ts": {
+          "description": "UTC epoch milliseconds",
+          "maximum": 10000000000000,
+          "minimum": 1000000000000,
+          "title": "Ts",
+          "type": "integer"
+        },
+        "id_hint": {
+          "anyOf": [
+            {
+              "pattern": "^~?[0-9a-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id Hint"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "sig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "HMAC-SHA256 of the message (server/common/signing.py)",
+          "title": "Sig"
+        },
+        "sensor_type": {
+          "const": "adsb",
+          "title": "Sensor Type",
+          "type": "string"
+        },
+        "kind": {
+          "const": "position",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lat": {
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Lat",
+          "type": "number"
+        },
+        "lon": {
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Lon",
+          "type": "number"
+        },
+        "alt_m": {
+          "description": "meters above the WGS84 ellipsoid",
+          "maximum": 25000,
+          "minimum": -500,
+          "title": "Alt M",
+          "type": "number"
+        },
+        "rssi_dbfs": {
+          "anyOf": [
+            {
+              "maximum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rssi Dbfs"
+        },
+        "alt_baro_m": {
+          "anyOf": [
+            {
+              "maximum": 25000,
+              "minimum": -500,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alt Baro M"
+        },
+        "alt_geom_m": {
+          "anyOf": [
+            {
+              "maximum": 25000,
+              "minimum": -500,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alt Geom M"
+        },
+        "gs_mps": {
+          "anyOf": [
+            {
+              "maximum": 400,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gs Mps"
+        },
+        "track_deg": {
+          "anyOf": [
+            {
+              "maximum": 360,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Track Deg"
+        },
+        "vrate_mps": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vrate Mps"
+        },
+        "nic": {
+          "anyOf": [
+            {
+              "maximum": 11,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nic"
+        },
+        "nac_p": {
+          "anyOf": [
+            {
+              "maximum": 11,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nac P"
+        },
+        "sil": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sil"
+        },
+        "on_ground": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Ground"
+        }
+      },
+      "required": [
+        "sensor_id",
+        "ts",
+        "sensor_type",
+        "kind",
+        "lat",
+        "lon",
+        "alt_m"
+      ],
+      "title": "AdsbPosition",
+      "type": "object"
+    },
+    "CameraDetection": {
+      "additionalProperties": true,
+      "properties": {
+        "u_px": {
+          "minimum": 0,
+          "title": "U Px",
+          "type": "number"
+        },
+        "v_px": {
+          "minimum": 0,
+          "title": "V Px",
+          "type": "number"
+        },
+        "bearing_deg": {
+          "maximum": 360,
+          "minimum": 0,
+          "title": "Bearing Deg",
+          "type": "number"
+        },
+        "elevation_deg": {
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Elevation Deg",
+          "type": "number"
+        },
+        "confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "u_px",
+        "v_px",
+        "bearing_deg",
+        "elevation_deg",
+        "confidence",
+        "label"
+      ],
+      "title": "CameraDetection",
+      "type": "object"
+    },
+    "CameraFrame": {
+      "additionalProperties": true,
+      "description": "One camera frame, sent even when nothing was seen (an empty frame is evidence).",
+      "properties": {
+        "v": {
+          "const": 1,
+          "default": 1,
+          "title": "V",
+          "type": "integer"
+        },
+        "sensor_id": {
+          "minLength": 1,
+          "title": "Sensor Id",
+          "type": "string"
+        },
+        "ts": {
+          "description": "UTC epoch milliseconds",
+          "maximum": 10000000000000,
+          "minimum": 1000000000000,
+          "title": "Ts",
+          "type": "integer"
+        },
+        "id_hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id Hint"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "sig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "HMAC-SHA256 of the message (server/common/signing.py)",
+          "title": "Sig"
+        },
+        "sensor_type": {
+          "const": "camera",
+          "title": "Sensor Type",
+          "type": "string"
+        },
+        "kind": {
+          "const": "bearings",
+          "title": "Kind",
+          "type": "string"
+        },
+        "width": {
+          "minimum": 1,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "minimum": 1,
+          "title": "Height",
+          "type": "integer"
+        },
+        "detections": {
+          "items": {
+            "$ref": "#/$defs/CameraDetection"
+          },
+          "title": "Detections",
+          "type": "array"
+        }
+      },
+      "required": [
+        "sensor_id",
+        "ts",
+        "sensor_type",
+        "kind",
+        "width",
+        "height",
+        "detections"
+      ],
+      "title": "CameraFrame",
+      "type": "object"
+    },
+    "RemoteIdPosition": {
+      "additionalProperties": true,
+      "properties": {
+        "v": {
+          "const": 1,
+          "default": 1,
+          "title": "V",
+          "type": "integer"
+        },
+        "sensor_id": {
+          "minLength": 1,
+          "title": "Sensor Id",
+          "type": "string"
+        },
+        "ts": {
+          "description": "UTC epoch milliseconds",
+          "maximum": 10000000000000,
+          "minimum": 1000000000000,
+          "title": "Ts",
+          "type": "integer"
+        },
+        "id_hint": {
+          "description": "the drone's serial number or session ID",
+          "minLength": 1,
+          "title": "Id Hint",
+          "type": "string"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "sig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "HMAC-SHA256 of the message (server/common/signing.py)",
+          "title": "Sig"
+        },
+        "sensor_type": {
+          "const": "remoteid",
+          "title": "Sensor Type",
+          "type": "string"
+        },
+        "kind": {
+          "const": "position",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lat": {
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Lat",
+          "type": "number"
+        },
+        "lon": {
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Lon",
+          "type": "number"
+        },
+        "alt_m": {
+          "maximum": 25000,
+          "minimum": -500,
+          "title": "Alt M",
+          "type": "number"
+        },
+        "alt_baro_m": {
+          "anyOf": [
+            {
+              "maximum": 25000,
+              "minimum": -500,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alt Baro M"
+        },
+        "alt_geom_m": {
+          "anyOf": [
+            {
+              "maximum": 25000,
+              "minimum": -500,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alt Geom M"
+        },
+        "height_m": {
+          "anyOf": [
+            {
+              "maximum": 25000,
+              "minimum": -500,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height M"
+        },
+        "height_ref": {
+          "anyOf": [
+            {
+              "enum": [
+                "takeoff",
+                "ground"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height Ref"
+        },
+        "gs_mps": {
+          "anyOf": [
+            {
+              "maximum": 254.25,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gs Mps"
+        },
+        "track_deg": {
+          "anyOf": [
+            {
+              "maximum": 360,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Track Deg"
+        },
+        "vrate_mps": {
+          "anyOf": [
+            {
+              "maximum": 62,
+              "minimum": -62,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vrate Mps"
+        },
+        "nac_p": {
+          "anyOf": [
+            {
+              "maximum": 12,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nac P"
+        },
+        "rssi_dbm": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rssi Dbm"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "enum": [
+                "ble",
+                "wifi"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transport"
+        },
+        "ua_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ua Type"
+        },
+        "id_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id Type"
+        },
+        "on_ground": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Ground"
+        }
+      },
+      "required": [
+        "sensor_id",
+        "ts",
+        "id_hint",
+        "sensor_type",
+        "kind",
+        "lat",
+        "lon",
+        "alt_m"
+      ],
+      "title": "RemoteIdPosition",
+      "type": "object"
+    },
+    "RemoteIdPresence": {
+      "additionalProperties": true,
+      "description": "A drone's own Wi-Fi network was heard: near, but not where. No position.",
+      "properties": {
+        "v": {
+          "const": 1,
+          "default": 1,
+          "title": "V",
+          "type": "integer"
+        },
+        "sensor_id": {
+          "minLength": 1,
+          "title": "Sensor Id",
+          "type": "string"
+        },
+        "ts": {
+          "description": "UTC epoch milliseconds",
+          "maximum": 10000000000000,
+          "minimum": 1000000000000,
+          "title": "Ts",
+          "type": "integer"
+        },
+        "id_hint": {
+          "pattern": "^wifi-",
+          "title": "Id Hint",
+          "type": "string"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "sig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "HMAC-SHA256 of the message (server/common/signing.py)",
+          "title": "Sig"
+        },
+        "sensor_type": {
+          "const": "remoteid",
+          "title": "Sensor Type",
+          "type": "string"
+        },
+        "kind": {
+          "const": "presence",
+          "title": "Kind",
+          "type": "string"
+        },
+        "make": {
+          "minLength": 1,
+          "title": "Make",
+          "type": "string"
+        },
+        "rssi_dbm": {
+          "anyOf": [
+            {
+              "maximum": 0,
+              "minimum": -120,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rssi Dbm"
+        }
+      },
+      "required": [
+        "sensor_id",
+        "ts",
+        "id_hint",
+        "sensor_type",
+        "kind",
+        "make"
+      ],
+      "title": "RemoteIdPresence",
+      "type": "object"
+    },
+    "Sound": {
+      "additionalProperties": true,
+      "description": "One second of listening. Numbers only: never audio or a spectrum.",
+      "properties": {
+        "v": {
+          "const": 1,
+          "default": 1,
+          "title": "V",
+          "type": "integer"
+        },
+        "sensor_id": {
+          "minLength": 1,
+          "title": "Sensor Id",
+          "type": "string"
+        },
+        "ts": {
+          "description": "UTC epoch milliseconds",
+          "maximum": 10000000000000,
+          "minimum": 1000000000000,
+          "title": "Ts",
+          "type": "integer"
+        },
+        "id_hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id Hint"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "sig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "HMAC-SHA256 of the message (server/common/signing.py)",
+          "title": "Sig"
+        },
+        "sensor_type": {
+          "const": "acoustic",
+          "title": "Sensor Type",
+          "type": "string"
+        },
+        "kind": {
+          "const": "sound",
+          "title": "Kind",
+          "type": "string"
+        },
+        "drone": {
+          "title": "Drone",
+          "type": "boolean"
+        },
+        "level_db": {
+          "description": "dBFS",
+          "maximum": 0,
+          "minimum": -300,
+          "title": "Level Db",
+          "type": "number"
+        },
+        "fundamental_hz": {
+          "anyOf": [
+            {
+              "maximum": 2000,
+              "minimum": 20,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fundamental Hz"
+        },
+        "harmonics": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Harmonics"
+        },
+        "bearing_deg": {
+          "anyOf": [
+            {
+              "maximum": 360,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bearing Deg"
+        }
+      },
+      "required": [
+        "sensor_id",
+        "ts",
+        "sensor_type",
+        "kind",
+        "drone",
+        "level_db"
+      ],
+      "title": "Sound",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/AdsbPosition"
+    },
+    {
+      "$ref": "#/$defs/RemoteIdPosition"
+    },
+    {
+      "$ref": "#/$defs/RemoteIdPresence"
+    },
+    {
+      "$ref": "#/$defs/CameraFrame"
+    },
+    {
+      "$ref": "#/$defs/Sound"
+    }
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tessera detection message, version 1"
+}

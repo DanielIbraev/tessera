@@ -11,6 +11,7 @@ what you see in a replay is exactly what the live system would have shown.
 
 from __future__ import annotations
 
+import time
 from collections import deque
 
 import numpy as np
@@ -96,8 +97,9 @@ class Pipeline:
                  camera: CameraModel | None = None, camera_calibrated: bool = False,
                  extra_cameras: dict | None = None,
                  mode: str = "live", tracker_cfg: TrackerConfig | None = None,
-                 trust_cfg: TrustConfig | None = None, batch_s: float = 0.5):
+                 trust_cfg: TrustConfig | None = None, batch_s: float = 0.5, audit=None):
         self.site = site
+        self.audit = audit  # server.audit.AuditLog: where operators' reviews are kept
         self.frame = site.frame
         self.mode = mode
         self.tracker = Tracker(tracker_cfg)
@@ -129,6 +131,7 @@ class Pipeline:
         self.now = 0.0
         self.alerts: deque = deque(maxlen=200)  # enough for the console's 15-minute timeline
         self.new_alerts: list = []  # drained by whoever publishes alerts (live mode)
+        self._alert_n = 0  # alerts get ids so an operator's review can name one
         self._trust_events_seen = 0
         self._inside: set = set()  # (track_id, fence name) currently inside
         self.bearings: list = []
@@ -372,7 +375,7 @@ class Pipeline:
                 why = ", ".join(f"{k.replace('_', ' ')} {v:+.1f}" for k, v in ev["why"].items() if v < 0)
                 self._alert(ev["ts"], tid, "spoof_suspected",
                             f"{self._name(tid, ev['icao'])} may be spoofed "
-                            f"({ev['p_genuine']:.0%} genuine; {why})")
+                            f"({ev['p_genuine']:.0%} genuine; {why})", icao=ev["icao"])
             else:
                 self._alert(ev["ts"], tid, "cleared",
                             f"{self._name(tid, ev['icao'])} looks genuine again")
@@ -414,12 +417,51 @@ class Pipeline:
             return self.callsigns[icao]
         return (icao or tid or "unknown").upper()
 
-    def _alert(self, ts, track_id, kind, message, sensor_id=None) -> None:
-        alert = {"ts": int(ts * 1000), "track_id": track_id, "kind": kind, "message": message}
+    def _alert(self, ts, track_id, kind, message, sensor_id=None, icao=None) -> None:
+        self._alert_n += 1
+        alert = {"id": f"{int(ts * 1000)}-{self._alert_n}", "ts": int(ts * 1000), "track_id": track_id,
+                 "kind": kind, "message": message}
         if sensor_id:
             alert["sensor_id"] = sensor_id  # the sensor to open when there's no track
+        if icao:
+            alert["icao"] = icao  # who it was about, even after the track is gone
         self.alerts.appendleft(alert)
         self.new_alerts.append(alert)
+
+    def review(self, alert_id: str, action: str, *, by: str, reason: str | None = None,
+               note: str | None = None, at_ms: int | None = None) -> dict:
+        """An operator's decision on one alert: acknowledge, confirm or dismiss (with a
+        reason). The alert carries the latest decision; the audit log keeps every one.
+        Raises KeyError for an unknown alert, ValueError for a bad request."""
+        from server.audit import ACTIONS, DISMISS_REASONS
+        alert = next((a for a in self.alerts if a.get("id") == alert_id), None)
+        if alert is None:
+            raise KeyError(alert_id)
+        if action not in ACTIONS:
+            raise ValueError(f"action must be one of {', '.join(ACTIONS)}")
+        by = (by or "").strip()
+        if not by:
+            raise ValueError("say who is deciding (by)")
+        if action == "dismiss" and reason not in DISMISS_REASONS:
+            raise ValueError(f"a dismissal needs a reason: {', '.join(DISMISS_REASONS)}")
+        note = (note or "").strip()[:500] or None
+        at_ms = int(time.time() * 1000) if at_ms is None else at_ms
+        review = {"action": action, "by": by[:40], "reason": reason if action == "dismiss" else None,
+                  "note": note, "at": at_ms}
+        alert["review"] = review
+        if self.audit is not None:
+            tr = self.tracker.tracks.get(alert["track_id"]) if alert.get("track_id") else None
+            self.audit.append({"mode": self.mode, "alert_id": alert_id, "alert_ts": alert["ts"],
+                               "alert_kind": alert["kind"], "alert_message": alert["message"],
+                               "track_id": alert.get("track_id"), "sensor_id": alert.get("sensor_id"),
+                               "icao": alert.get("icao") or (tr.id_hint if tr is not None else None),
+                               **review})
+        return alert
+
+    def intake_alert(self, event: dict) -> None:
+        """Messages the intake gate refused (bad signature, replay, broken contract, a
+        clock far off): worth an operator's attention, since it may be an attack."""
+        self._alert(event["ts"] / 1000.0, None, "intake", event["message"], event.get("sensor_id"))
 
     # ---- output ---------------------------------------------------------------------
     def snapshot(self) -> dict:

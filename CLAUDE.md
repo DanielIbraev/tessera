@@ -19,7 +19,18 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
     harmonic comb (and with a mic array its direction, GCC-PHAT); listen.py reads
     arecord and publishes. Never saves or sends audio, only numbers
 - server/ingest: adsb_feed.py (free public feed, until the Pis arrive), to_db.py
-  (MQTT to TimescaleDB, schema.sql), sample.py (scrub a recording before publishing)
+  (MQTT to TimescaleDB, schema.sql), sample.py (scrub a recording before publishing),
+  gate.py (every detection passes it first: message contract, signature, replay, clock;
+  measures each sensor's clock offset; refusals become "intake" alerts)
+- server/common/signing.py: HMAC-SHA256 signatures, one key per Pi (TESSERA_NODE_KEY on
+  the node, config/node_keys.json on the server, both secret). bus.publish adds "v" and
+  "sig" to detections. server/common/messages.py: the message contract as typed models
+  (pydantic), exported to docs/schemas/detection.v1.schema.json; it uses bench_test's
+  range tables and tests/test_intake.py checks the two agree. Change both together.
+- Broker: config/mosquitto.conf needs scripts/mqtt_setup.sh run once (passwords, a per-Pi
+  access list, optional TLS) into config/mosquitto/ (gitignored)
+- server/audit.py: operators' alert reviews (ack/confirm/dismiss with a reason), appended
+  to data/audit/*.jsonl, never edited; `labels` exports them as spoof/genuine labels
 - server/fusion: tracker.py (numpy Kalman filter per track + Hungarian assignment with
   gating, replay_metrics for ID switches), threat.py (explainable 0-100 score) and
   triangulate.py (two calibrated cameras' lines of sight -> a position for no-ID objects;
@@ -59,7 +70,8 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
 - Topics: tessera/detections/<sensor_type>, tessera/tracks, tessera/alerts
 - Every detection is JSON with: sensor_id, sensor_type, ts (UTC, epoch ms), kind
   ("position", "bearings", "presence" or "sound"), plus optional id_hint (ICAO hex or Remote ID)
-  and confidence (0-1)
+  and confidence (0-1). Also "v" (contract version, 1; missing means 1) and, from a node
+  with a key, "sig" (server/common/signing.py). A breaking change gets a new version.
 - kind "position": lat, lon, alt_m (meters above the WGS84 ellipsoid)
 - kind "bearings": one message per camera frame, sent even when empty (an empty frame
   is evidence too): width, height, and detections, a list of {u_px, v_px, bearing_deg,

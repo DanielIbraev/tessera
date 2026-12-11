@@ -22,6 +22,7 @@
   --noid: #8d99a6;
   --sensor: #6ea8fe;
   --zone: #c792ea;
+  --intake: #ff8a3d;  /* refused messages: a possible attack on the sensors themselves */
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, Roboto, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
@@ -132,6 +133,12 @@ h2, h3, h4 { margin: 0; font-weight: 600; }
 .chip:hover { border-color: var(--hud); color: var(--ink); }
 .chip.on { border-color: var(--ink); color: var(--ink); }
 .chip .st { color: var(--ink-3); }
+.chip.warn { border-color: var(--intake); }  /* the intake gate flags it: clock off or messages refused */
+.chip.warn .st { color: var(--intake); }
+/* live only: whether messages must be signed to be accepted */
+.badge { margin-left: 6px; padding: 0 4px; border: 1px solid currentColor; font-size: 8px; letter-spacing: .12em; }
+.badge.ok { color: var(--trusted); }
+.badge.warn { color: var(--intake); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-4); flex: none; }
 .dot.live { background: var(--trusted); box-shadow: 0 0 6px var(--trusted); }
 .dot.stale { background: var(--checking); }
@@ -426,6 +433,7 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 #tl .lane-n.has.k-cleared { fill: var(--trusted); }
 #tl .lane-n.has.k-geofence { fill: var(--zone); }
 #tl .lane-n.has.k-unidentified { fill: var(--checking); }
+#tl .lane-n.has.k-intake { fill: var(--intake); }
 #tl .lane { stroke: var(--line-2); stroke-dasharray: 1 4; }
 #tl .grid { stroke: var(--line); }
 #tl .grid.major { stroke: var(--line-2); }
@@ -450,6 +458,7 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 #tl .ev.k-cleared { fill: var(--trusted); }
 #tl .ev.k-geofence { fill: var(--zone); }
 #tl .ev.k-unidentified { fill: var(--checking); }
+#tl .ev.k-intake { fill: var(--intake); }
 #tl .ev:hover { stroke: var(--ink); stroke-width: 1.5; }
 #tl .now { stroke: var(--hud); stroke-width: 1.5; }
 #tl .now-t { fill: var(--hud); font-size: 9px; }
@@ -462,16 +471,36 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 .evt .kind { font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
 .evt .msg { color: var(--ink-2); font-size: 11px; }
 .evt.go { cursor: pointer; }
+/* reviews: a tag on decided alerts, a dot on ones waiting for a decision */
+.evt { position: relative; }
+.evt.open::before { content: ""; position: absolute; left: -4px; top: 50%; width: 4px; height: 4px; margin-top: -2px;
+  background: var(--ink); border-radius: 50%; }
+.evt .rv { grid-column: 3; justify-self: start; font: 9px var(--mono); letter-spacing: .1em; padding: 0 4px;
+  border: 1px solid currentColor; color: var(--ink-3); }
+.evt .rv.r-confirm { color: var(--suspect); }
+.evt .rv.r-dismiss { color: var(--ink-4); }
+.evt .rv.r-ack { color: var(--ink-2); }
+#inspector .operator, #inspector .note-in { width: 100%; height: 24px; margin: 0 0 8px; padding: 0 8px;
+  background: var(--bg); border: 1px solid var(--line-2); color: var(--ink); font: 11px var(--mono); }
+#inspector .operator:focus, #inspector .note-in:focus { outline: none; border-color: var(--hud); }
+#inspector .review { padding: 8px 0; border-top: 1px solid var(--line); }
+#inspector .review .what { color: var(--ink-2); font-size: 11px; margin-bottom: 6px; }
+#inspector .review .verdict { font: 10px var(--mono); color: var(--ink-3); margin-bottom: 6px; }
+#inspector .review.r-confirm .verdict { color: var(--suspect); }
+#inspector .review .actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin-bottom: 6px; }
+#inspector .review .reasons .btn { height: 20px; padding: 0 7px; font-size: 10px; }
 .evt.go:hover { background: var(--panel-2); }
 .evt.go:hover .msg { color: var(--ink); }
 .evt.e-spoof_suspected { border-left-color: var(--suspect); }
 .evt.e-cleared { border-left-color: var(--trusted); }
 .evt.e-geofence { border-left-color: var(--zone); }
 .evt.e-unidentified { border-left-color: var(--checking); }
+.evt.e-intake { border-left-color: var(--intake); }
 .k-spoof_suspected { color: var(--suspect); }
 .k-cleared { color: var(--trusted); }
 .k-geofence { color: var(--zone); }
 .k-unidentified { color: var(--checking); }
+.k-intake { color: var(--intake); }
 
 .tip { position: fixed; z-index: 10; max-width: 320px; padding: 6px 8px; pointer-events: none;
   background: #070b0e; border: 1px solid var(--line-2); border-left: 2px solid var(--hud); color: var(--ink-2); font: 11px var(--mono); }

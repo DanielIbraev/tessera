@@ -62,8 +62,9 @@ def db_connect():
 
 
 class BatchWriter:
-    def __init__(self, conn):
+    def __init__(self, conn, gate=None):
         self.conn = conn
+        self.gate = gate  # server.ingest.gate.Gate: refused detections are never stored
         self.lock = threading.Lock()
         self.buf = {"detections": [], "tracks": [], "alerts": []}
         self.total = 0
@@ -71,6 +72,8 @@ class BatchWriter:
     def on_message(self, topic: str, msg: dict):
         with self.lock:
             if topic.startswith("tessera/detections/"):
+                if self.gate is not None and self.gate.check(msg, int(time.time() * 1000)):
+                    return
                 self.buf["detections"].append(detection_row(msg))
             elif topic == bus.TRACKS:
                 self.buf["tracks"].extend(track_rows(msg))
@@ -112,7 +115,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.export:
         return export(args.export, args.since, args.sensor_type)
-    writer = BatchWriter(db_connect())
+    from server.common.signing import load_keys
+    from server.ingest.gate import Gate
+    writer = BatchWriter(db_connect(), gate=Gate(load_keys()))
     bus.connect("tessera-to-db", on_message=writer.on_message,
                 subscribe=[bus.DETECTIONS, bus.TRACKS, bus.ALERTS])
     print("storing tessera/# in TimescaleDB")

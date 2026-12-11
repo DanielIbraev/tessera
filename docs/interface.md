@@ -51,10 +51,10 @@ transform and opacity and are off when the system asks for reduced motion.
 | Element | What drives it | What it does |
 | --- | --- | --- |
 | Logo | static, with the subtitle "Airspace picture" | nothing |
-| Source | `mode` from `/api/config`: Simulation, Replay or Live, with a dot that pulses while data is flowing in sim and live | nothing |
+| Source | `mode` from `/api/config`: Simulation, Replay or Live, with a dot that pulses while data is flowing in sim and live. Live only, a badge from snapshot `intake.signed`: SIGNED (green) when only messages signed with a sensor's own key are accepted, UNSIGNED (orange) when there are no keys on file | hover explains the badge |
 | Data time · UTC | snapshot `ts`, in UTC | nothing. It freezes when playback is paused |
 | Alerts | snapshot tracks whose status is Suspect (after privacy masks), or "clear". The segment turns red with a pulsing underline while it's above zero | click sets the track list's filter to Suspect |
-| Sensor chips | snapshot `sensors`: one chip per sensor with status dot and messages per second over the last 30 s. Live means a message in the last 10 s, stale under 60 s, offline after that, "not heard" if never | click opens that sensor in the inspector |
+| Sensor chips | snapshot `sensors`: one chip per sensor with status dot and messages per second over the last 30 s. Live means a message in the last 10 s, stale under 60 s, offline after that, "not heard" if never. Outlined orange when snapshot `intake` says its clock is more than 0.5 s off or some of its messages were refused | click opens that sensor in the inspector |
 | Fusion | snapshot `stats.fusion_ms`: how long the server took for the last update (tracker, trust checks, threat scores and building the snapshot), and a sparkline of the last minute of updates since the page opened. Turns amber past 250 ms, half the budget | nothing. If it climbs toward 500 ms the server can't keep up with two updates a second |
 | Privacy | your choice (also the `P` key) | privacy mode for screenshots and posts: hides the basemap, 3D buildings, coordinates and zone names, and drops every aircraft within 10 km of the places in `privacy_masks` from `/api/config` (Westover ARB) from the map, list, profile and events |
 | Sim truth | only shown in Simulation | toggles a FAKE tag on the injected spoofs, from `/api/answer-key`, so you can check what the trust layer caught |
@@ -136,6 +136,7 @@ For a track:
 | Trust checks | the four evidence scores (signal strength, movement, altitude, camera). Bars to the right support "real", bars to the left point to spoof, "n/a" when a check had nothing to compare. Below 90% trust, when one check counts strongly against the track (-2 or worse), a "Main reason" line says what it found in plain English | hover explains the check |
 | Threat | each reason with the points it adds; they sum to the score | nothing |
 | Altitude chart | same history endpoint | hover reads off the value |
+| Review | the alerts about this track (not "cleared"), newest four: time, message and the latest decision with who made it, when, the reason and note. A name field (saved in this browser) | Acknowledge, Confirm or Dismiss with a reason (false alarm, duplicate, test or exercise, known and expected, other) and an optional note: `POST /api/alerts/{id}/review`. Each decision is appended to `data/audit/<date>.jsonl`. Refused without a name |
 | Identity | for drones the Remote ID serial, its ID type and aircraft type; for aircraft the emitter category and squawk (7500, 7600 and 7700 are spelled out); then which sensors see it, which zones it's in, and the sim truth when that's on. Operator or pilot location is never decoded or shown | nothing |
 
 For a sensor:
@@ -149,6 +150,8 @@ For a sensor:
 | Receiver only | aircraft heard right now, whether the signal-strength check is on, and a note when the data comes from a public feed instead of our own antenna |
 | Remote ID only | drones heard right now, and the snapshot's `drone_wifi`: each drone Wi-Fi network this scanner heard in the last minute, with its make, signal and how long ago |
 | Microphone only | "Listening": whether this microphone hears a drone (snapshot `heard`), and if so the rotor tone in Hz, how many overtones stood out, confidence, direction (or "needs a mic array") and how long it has been heard |
+| Intake | snapshot `intake.sensors[id]` (server/ingest/gate.py): messages accepted, messages refused by reason (broke the message contract, not signed, no key, bad signature, replayed copy, timestamp far off), this sensor's clock offset from the server in ms and its jitter, a warning when the clock is more than 0.5 s off, and the last refused message's problem |
+| Review | as for a track, for alerts with no track that are about this sensor (unknown objects, drone Wi-Fi, a rotor heard, refused messages) |
 
 ## Bottom strip
 
@@ -156,8 +159,8 @@ For a sensor:
 | --- | --- | --- |
 | Pause / Resume | `POST /api/playback` (Simulation and Replay only; hidden in Live) | freezes or resumes data time on the server. Space bar does the same |
 | 1× 2× 5× 10× 30× | same endpoint | sets the playback speed |
-| Events timeline | the last 15 minutes of data time (the server keeps the last 200 alerts). Top band ("Picture"): how many tracks were trusted, checking, no-ID and suspect at each moment, stacked, recorded from the snapshots since the page opened. Below, alerts in one lane each for spoof, cleared, zone and unknown, with each lane's count; each spoof alert is also a red bar from when the track was flagged until it was cleared, or up to now with a pulsing end while it still is. A line every minute, UTC times every 3 minutes, and the current data time at the now line | hover anywhere shows the time under the mouse; hover a mark or bar shows the alert; click opens the track, or for an unknown object or drone Wi-Fi the sensor that noticed it |
-| Event log | the same alerts as text, newest first. In privacy mode, alerts of any aircraft that was masked out (or has left) are hidden and zone names read "a zone" | click opens the track, or the sensor that noticed it |
+| Events timeline | the last 15 minutes of data time (the server keeps the last 200 alerts). Top band ("Picture"): how many tracks were trusted, checking, no-ID and suspect at each moment, stacked, recorded from the snapshots since the page opened. Below, alerts in one lane each for spoof, cleared, zone, unknown and intake (messages the server refused), with each lane's count; each spoof alert is also a red bar from when the track was flagged until it was cleared, or up to now with a pulsing end while it still is. A line every minute, UTC times every 3 minutes, and the current data time at the now line | hover anywhere shows the time under the mouse; hover a mark or bar shows the alert; click opens the track, or for an unknown object or drone Wi-Fi the sensor that noticed it |
+| Event log | the same alerts as text, newest first. Each decided alert carries a tag (ACKNOWLEDGED, CONFIRMED, DISMISSED); spoof and intake alerts nobody has decided on carry a dot, and the header counts them ("3 to review"). In privacy mode, alerts of any aircraft that was masked out (or has left) are hidden and zone names read "a zone" | click opens the track, or the sensor that noticed it or whose messages were refused; hover a tag for who decided, when and why |
 
 ## Keyboard
 
