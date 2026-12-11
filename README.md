@@ -5,16 +5,25 @@
 
 # Tessera
 
-Open-source airspace awareness from cheap sensors. Raspberry Pi nodes around a college
-campus (an ADS-B receiver, an AI camera, a drone Remote ID scanner) feed one fusion
-engine that tracks every plane and drone overhead on a live 3D map. Inspired by
-Anduril's Lattice, built on a student budget of about $242 in parts.
-
-What makes it different: a **trust layer**. ADS-B and Remote ID are unauthenticated
-broadcasts, so Tessera checks every claimed position against independent physics
-(signal strength vs range, the camera's angle of arrival, kinematics, altitude
-consistency) and gives each track a probability that it's genuine. See
+**An airspace picture that doesn't take aircraft at their word.** ADS-B and drone
+Remote ID are unauthenticated broadcasts: anyone with a cheap radio can put a fake
+aircraft on every receiver in range. Tessera checks each claimed position against
+physics it can measure itself (signal strength vs range, a self-calibrated camera's
+angle of arrival, movement, baro vs GPS altitude) and gives every track a probability
+that it's genuine, with the reason shown to the operator. See
 [RFC 001](docs/rfc-001-trust-layer.md).
+
+The same distrust applies to its own sensors: every Pi signs its messages with its own
+key, the broker has a password and an access list per Pi, and forged, replayed,
+malformed or badly timed messages are refused and shown as alerts. Operators confirm or
+dismiss alerts with a reason, in an append-only audit log that doubles as labels.
+[docs/design.md](docs/design.md) is the one-page design and threat model, and
+[docs/demo-script.md](docs/demo-script.md) a two-minute walkthrough.
+
+Underneath: Raspberry Pi nodes around a college campus (an ADS-B receiver, an AI camera,
+a Remote ID scanner, a microphone) feed one fusion engine that tracks every plane and
+drone overhead on a live 3D map. Inspired by Anduril's Lattice, built on a student
+budget of about $242 in parts. Receive only: nothing here transmits.
 
 > Status: under construction. v1 target is January 15, 2027. The trust layer, camera
 > self-calibration, tracker, live 3D map, public-feed recorder and both Pi scripts are
@@ -41,7 +50,9 @@ spoofs. Spoofs are fake data rows only; nothing transmits. Reproduce with
 ![Camera calibration](docs/results/calibration.png)
 ![Trust score timeline](docs/results/trust_timeline.png)
 
-The honest limits: GPS drift on an aircraft the camera never sees goes undetected (0 / 15),
+The honest limits: attackers who know the checks and control their transmit power mostly
+get through (3 to 8 of 30 caught per type; [adaptive.md](docs/results/adaptive.md)), and
+GPS drift on an aircraft the camera never sees goes undetected (0 / 15),
 because a single receiver can't tell where a real signal comes from; that needs a second
 receiver site. And simulation numbers are an upper bound. The first run on real traffic
 (10 minutes, 44 aircraft from a public feed, no signal strength and no camera) gave 693
@@ -72,7 +83,7 @@ Pi nodes (ADS-B, camera, Remote ID) --MQTT--> ingest --> TimescaleDB
 cp .env.example .env        # fill in your own values
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # 142 tests, about 30 seconds
+python -m pytest            # about 260 tests, under a minute (CI runs them on every push)
 ```
 
 See it run, no hardware needed, then open http://127.0.0.1:8000:
@@ -86,6 +97,7 @@ python -m server.run --source replay --speed 4 \
 With Docker running (Mosquitto + TimescaleDB, bound to localhost):
 
 ```bash
+scripts/mqtt_setup.sh                # once: broker passwords and access list (see first-day.md)
 docker compose up -d
 python -m server.ingest.adsb_feed    # live planes from adsb.lol into MQTT
 python -m server.ingest.to_db        # store everything in TimescaleDB
@@ -112,6 +124,11 @@ python -m server.trust.evaluate --seeds 5   # re-run the simulation study and fi
 | Path | What it does |
 | --- | --- |
 | `server/common/geo.py` | GPS coordinates to a local east-north-up frame in meters |
+| `server/common/signing.py` | HMAC-SHA256 message signatures, one key per Pi; `new-key` makes one |
+| `server/common/messages.py` | The message contract v1 as typed models, exported to `docs/schemas/` |
+| `server/ingest/gate.py` | Every detection passes it first: contract, signature, replay, clock offset |
+| `server/audit.py` | Operators' alert reviews, append-only; `labels` exports them as spoof/genuine |
+| `scripts/mqtt_setup.sh` | Broker passwords, per-Pi access list and optional TLS certificates |
 | `server/trust/camera.py` | Pinhole camera model with lens distortion: pixels to sky directions and back |
 | `server/trust/calibrate.py` | Self-calibration: RANSAC alignment, then robust least squares, from ADS-B aircraft |
 | `server/trust/evidence.py` | The physics checks: signal strength, kinematics, altitude, camera |
@@ -125,6 +142,7 @@ python -m server.trust.evaluate --seeds 5   # re-run the simulation study and fi
 | `server/run.py` | Starts the pipeline and web map from the simulator, a recording, or live MQTT |
 | `server/playback.py` | Pausable data clock for the simulator and replays (1× to 30×) |
 | `server/api/app.py` | FastAPI: serves the console, pushes snapshots over a WebSocket twice a second, track history and playback endpoints |
+| `web/lib.js` | The console's pure helpers, unit-tested in Node (`tests/js`) |
 | `web/` | The console: CesiumJS map, track list, inspector with trust and altitude history, event timeline. Every element is listed in [docs/interface.md](docs/interface.md) |
 | `server/ingest/adsb_feed.py` | Polls the free adsb.lol / adsb.fi feeds; publishes to MQTT or records to file |
 | `server/ingest/to_db.py` | MQTT to TimescaleDB in batches; exports back to JSON Lines |
@@ -135,6 +153,7 @@ python -m server.trust.evaluate --seeds 5   # re-run the simulation study and fi
 | `nodes/remoteid/odid.py` | Decodes ASTM F3411 Remote ID messages (Basic ID and Location; operator messages are skipped) |
 | `nodes/remoteid/bridge.py` | Remote ID Pi: the ESP32's USB output to MQTT detections; never decodes the pilot's position |
 | `server/trust/sim_drones.py` | Four simulated drones with Remote ID bytes and camera sightings, including one fake broadcast |
+| `server/trust/field_eval.py` | Scores a recording against a drone's own GPS flight log ([field-test plan](docs/field-test.md)) |
 | `server/trust/real_eval.py` | Replays a real recording through the pipeline and counts false alerts per 100 track-hours |
 | `server/bench_test.py` | Listens to every sensor for a minute and checks each message against the message rules, PASS/FAIL per sensor |
 | `scripts/pi/setup_node.sh` | Sets up a sensor Pi (`adsb`, `camera` or `remoteid`): packages, code, venv, `.env` stub, systemd service. Safe to re-run |

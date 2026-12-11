@@ -69,6 +69,10 @@ four corners). Each cheap sensor is one tile; the fused picture is the mosaic.
 - config/site.json (gitignored; template site.example.json): origin, sensor positions,
   geofences. config/camera_calibration.json and rssi_model.json are written by the CLI.
 - docs/explained.md is the plain-English guide; keep it in step with the code.
+- docs/design.md is the one-page design and threat model; docs/demo-script.md the demo.
+- CI (.github/workflows/ci.yml): pytest (which runs tests/js through Node), the schema is
+  current, evaluate reproduces docs/results/results.json, and the Pi code imports on 3.11.
+  web/lib.js holds the console's pure helpers so they can be tested without a browser.
 - server/copilot: (stretch) local LLM (Ollama) turns questions into read-only SQL
 
 ## Message rules
