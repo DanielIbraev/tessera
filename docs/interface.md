@@ -19,24 +19,28 @@ so it never rests on color alone:
 ## Start-up sequence (web/intro.js)
 
 About five seconds of decoration each time the page opens, then gone. It's skipped
-entirely when the system asks for reduced motion.
+entirely when the system asks for reduced motion. It starts before the 4 MB map engine
+has downloaded, every animation moves only transform and opacity (so the graphics card
+draws it without redrawing the page), the map uses coarser tiles while flying, and the
+grey 3D buildings load only once the camera has landed.
 
 | Element | Driven by | What using it does |
 | --- | --- | --- |
-| Panel power-on | the panels' order on screen | nothing. Each panel opens from a thin bright line, a scan line sweeps it, its corner brackets glow, and its title decodes from random characters |
+| Panel power-on | the panels' order on screen | nothing. The top bar drops in left to right, then each panel opens from a thin bright line, flickers once, a scan line sweeps it, its frame glows, and its title decodes from random characters |
 | Fly-in | the site origin from the site config | nothing. The map starts on the whole Earth and flies down to the site the sensors watch |
-| Fly-in HUD | the number of sensors and sensor types in the site config, the point under the reticle and the camera height, live | nothing. Ends with "Site acquired" and a ping at the site. The coordinates read "position hidden" in privacy mode |
+| Fly-in HUD | while the map engine loads, "Loading map engine"; then the number of sensors and sensor types in the site config, the point under the reticle and the camera height, live | nothing. Ends with "Site acquired" and a ping at the site. The coordinates read "position hidden" in privacy mode |
 | Skip button | nothing | ends the sequence and jumps to the site view (also Esc). Dragging or scrolling the map during the fly-in also stops it where it is |
 
 ## Top bar
 
 | Element | What drives it | What it does |
 | --- | --- | --- |
-| Logo | static | nothing |
-| Source | `mode` from `/api/config`: Simulation, Replay or Live | nothing |
-| Data time | snapshot `ts`, in UTC | nothing. It freezes when playback is paused |
+| Logo | static, with the subtitle "Airspace picture" | nothing |
+| Source | `mode` from `/api/config`: Simulation, Replay or Live, with a dot that pulses while data is flowing in sim and live | nothing |
+| Data time · UTC | snapshot `ts`, in UTC | nothing. It freezes when playback is paused |
+| Alerts | snapshot tracks whose status is Suspect (after privacy masks), or "clear". The segment turns red with a pulsing underline while it's above zero | click sets the track list's filter to Suspect |
 | Sensor chips | snapshot `sensors`: one chip per sensor with status dot and messages per second over the last 30 s. Live means a message in the last 10 s, stale under 60 s, offline after that, "not heard" if never | click opens that sensor in the inspector |
-| Fusion | snapshot `stats.fusion_ms`: how long the server took for the last update (tracker, trust checks, threat scores and building the snapshot) | nothing. If it climbs toward 500 ms the server can't keep up with two updates a second |
+| Fusion | snapshot `stats.fusion_ms`: how long the server took for the last update (tracker, trust checks, threat scores and building the snapshot), and a sparkline of the last minute of updates since the page opened. Turns amber past 250 ms, half the budget | nothing. If it climbs toward 500 ms the server can't keep up with two updates a second |
 | Privacy | your choice (also the `P` key) | privacy mode for screenshots and posts: hides the basemap, 3D buildings, coordinates and zone names, and drops every aircraft within 10 km of the places in `privacy_masks` from `/api/config` (Westover ARB) from the map, list, profile and events |
 | Sim truth | only shown in Simulation | toggles a FAKE tag on the injected spoofs, from `/api/answer-key`, so you can check what the trust layer caught |
 | FT · KT / M · KM/H | your choice, saved in the browser | switches every altitude, speed, range and the range rings |
@@ -76,7 +80,7 @@ entirely when the system asks for reduced motion.
 | Basemap | with no `CESIUM_ION_TOKEN` in `.env`: dimmed OpenStreetMap streets. With a token: Cesium ion satellite imagery, world terrain and grey 3D OSM buildings | nothing |
 | Photoreal 3D | only offered in Layers when there is a token; off by default. Google's photorealistic 3D tiles through Cesium ion, loaded the first time it is ticked (they count against the ion account's quota). Replaces the imagery, terrain and grey buildings while on | toggle in Layers. Privacy mode hides it like the rest of the basemap |
 | Home button | the site origin | flies back to the default view |
-| Zoom in / Zoom out buttons | nothing | zoom toward the middle of the map (also the `+` and `-` keys, the mouse wheel, a trackpad pinch, or right-drag). The camera stays between 30 m and 1,500 km up |
+| Zoom in / Zoom out buttons | nothing | zoom toward the middle of the map, about two-thirds of the way in per press (also the `+` and `-` keys, the mouse wheel, a trackpad pinch, or right-drag; wheel steps are about twice Cesium's default). The camera stays between 30 m and 1,500 km up |
 | North button | camera heading; the arrow rotates with the map | turns the map back to north-up |
 | 3D / 2D button | current scene mode | switches between the tilted 3D view and a flat 2D map. The flat map hides the 3D buildings and Photoreal 3D, which can't be drawn flat |
 | Layers button | your choices, saved in the browser | opens the list of toggles above |
@@ -95,7 +99,7 @@ in the browser, so the column fits your screen with the panels you use.
 
 | Panel | What drives it | What it does |
 | --- | --- | --- |
-| Scope | every track by range and bearing from the site, north up: status symbol, callsign for anything that isn't trusted, and a line to where it will be in 60 s. Also the camera's aim (blue wedge), observed receiver coverage (blue outline), zones (violet) and camera sightings no broadcast explains (amber dashes). The note underneath counts tracks beyond the outer ring | the range buttons (the same steps as the map's range rings: 5, 10, 20, 40 km or 2, 5, 10, 20 nm) set the outer ring, saved in the browser; hover names a track; click selects it |
+| Scope | every track by range and bearing from the site, north up: status symbol, callsign for anything that isn't trusted, a line to where it will be in 60 s and up to six fading dots where it was over its `trail`. The selected track gets a dashed line from the site labelled with its range and bearing. A bezel of 5° ticks rings the disc. The turning sweep and the pulse around the site are decoration only. Also the camera's aim (blue wedge), observed receiver coverage (blue outline), zones (violet) and camera sightings no broadcast explains (amber dashes). The note underneath counts tracks beyond the outer ring | the range buttons (the same steps as the map's range rings: 5, 10, 20, 40 km or 2, 5, 10, 20 nm) set the outer ring, saved in the browser; hover names a track; click selects it |
 | Picture | four tiles. Tracks: how many, drones and no-ID, with a strip split by status. Trusted: share of tracks with a broadcast ID that the trust layer believes. Fusion: snapshot `stats.fusion_ms` against the 500 ms budget between updates. Messages: messages per second from all sensors over the last 30 s, with the last 200 s as bars | hover explains each tile |
 | Trust distribution | how many tracks sit at each level of P(genuine), in 10% bins, colored by status, with dashed lines at the 10% and 90% thresholds. A healthy picture piles up on the right | hover gives the count in a bin |
 | Vertical profile | altitude against range from the site for every track, with the ground line and a line to where each track will be in 60 s: low, close and descending shows at a glance | hover names the track; click selects it |
@@ -134,7 +138,7 @@ For a sensor:
 | --- | --- | --- |
 | Pause / Resume | `POST /api/playback` (Simulation and Replay only; hidden in Live) | freezes or resumes data time on the server. Space bar does the same |
 | 1× 2× 5× 10× 30× | same endpoint | sets the playback speed |
-| Events timeline | alerts from the last 15 minutes, one lane each for spoof, cleared, zone and unknown | hover shows the alert; click opens the track, or the camera for an unknown object |
+| Events timeline | the last 15 minutes of data time. Top band ("Picture"): how many tracks were trusted, checking, no-ID and suspect at each moment, stacked, recorded from the snapshots since the page opened. Below, alerts in one lane each for spoof, cleared, zone and unknown, with each lane's count; each spoof alert is also a red bar from when the track was flagged until it was cleared, or up to now with a pulsing end while it still is. A line every minute, UTC times every 3 minutes, and the current data time at the now line | hover anywhere shows the time under the mouse; hover a mark or bar shows the alert; click opens the track, or the camera for an unknown object |
 | Event log | the same alerts as text, newest first | click opens the track or the camera |
 
 ## Keyboard

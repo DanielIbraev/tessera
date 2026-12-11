@@ -5,8 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tessera</title>
   <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
-  <!-- CesiumJS 1.148 from Cesium's official CDN -->
-  <script src="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Cesium.js"></script>
   <link href="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
   <link href="/static/style.css" rel="stylesheet">
 </head>
@@ -15,24 +13,28 @@
        when used. See docs/interface.md for the full list. -->
   <header id="topbar">
     <div class="brand" aria-label="TESSERA">
-      <img src="/static/mark.svg" alt="" width="18" height="18">
-      <span class="word">TESSERA</span>
+      <img src="/static/mark.svg" alt="" width="20" height="20">
+      <div class="bw"><span class="word">TESSERA</span><span class="tag">Airspace picture</span></div>
     </div>
-    <div class="seg">
+    <div class="seg" title="Where the data comes from">
       <span class="lbl">Source</span>
-      <span id="mode" class="val">connecting</span>
+      <span id="mode" class="val"><i></i><span>connecting</span></span>
     </div>
     <div class="seg">
-      <span class="lbl">Data time</span>
+      <span class="lbl">Data time · UTC</span>
       <span id="clock" class="val">--:--:--Z</span>
     </div>
+    <button id="alerts" class="seg alerts" type="button" title="Tracks suspected of being fake right now. Click to list them.">
+      <span class="lbl">Alerts</span>
+      <span class="val"><b id="alert-n">0</b><span id="alert-sub">clear</span></span>
+    </button>
     <div class="seg sensors">
       <span class="lbl">Sensors</span>
       <div id="sensor-chips" class="chips"></div>
     </div>
-    <div class="seg" title="How long the server took to fuse the last update: tracker, trust checks, threat scores and the snapshot">
+    <div class="seg" title="How long the server took to fuse each update (tracker, trust checks, threat scores, snapshot) over the last minute. The budget is 500 ms">
       <span class="lbl">Fusion</span>
-      <span id="fusion" class="val">-</span>
+      <span class="val fusion"><span id="fusion">-</span><svg id="fusion-spark" width="64" height="16" aria-hidden="true"></svg></span>
     </div>
     <div class="spacer"></div>
     <button id="privacy" class="btn" type="button" aria-pressed="false"
@@ -118,7 +120,10 @@
             <h2>Scope</h2><i class="ticks"></i>
             <div id="scope-range" class="segmented small" role="group" aria-label="Scope range"></div>
           </div>
-          <svg id="scope" role="img" aria-label="Every track by range and bearing from the site, north up"></svg>
+          <div class="scope-wrap">
+            <svg id="scope" role="img" aria-label="Every track by range and bearing from the site, north up"></svg>
+            <i class="sweep" aria-hidden="true"></i>
+          </div>
           <p id="scope-note" class="foot"></p>
         </section>
         <section class="box">
@@ -166,7 +171,10 @@
   </footer>
   <div id="tip" class="tip" hidden></div>
 
-  <script src="/static/intro.js"></script>
-  <script src="/static/app.js"></script>
+  <!-- deferred and in this order: the start-up animation begins while CesiumJS 1.148
+       (about 4 MB, from Cesium's official CDN) is still downloading -->
+  <script defer src="/static/intro.js"></script>
+  <script defer src="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Cesium.js"></script>
+  <script defer src="/static/app.js"></script>
 </body>
 </html>

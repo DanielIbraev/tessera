@@ -76,6 +76,8 @@ const S = {
   history: null, historyFor: null, historyAt: 0,
   chartHover: {},         // chart key -> time under the mouse, so it survives re-renders
   privacy: false, masks: [], buildings: null, photoreal: null,
+  fusionHist: [], fusionAt: null,
+  picHist: [], tlScale: null, tlMouse: null,  // event timeline: picture history and hover   // fusion time of each update, for the top-bar sparkline
   flat: false,            // true in the 2D map and while morphing into it
   scopeIdx: +(localStorage.getItem("tessera.scope") || 3),  // which range ring the scope reaches
   reachKey: "", reachEnts: [], selEnts: null,
@@ -235,7 +237,6 @@ async function init() {
   if (token) {
     const base = v.imageryLayers.get(0);
     if (base) Object.assign(base, { brightness: 0.6, saturation: 0.35, contrast: 1.1 });
-    try { S.buildings = v.scene.primitives.add(await Cesium.createOsmBuildingsAsync()); } catch (e) { console.warn(e); }
   }
   S.masks = S.cfg.privacy_masks || [];
   setupCamera();
@@ -257,6 +258,10 @@ function setupCamera() {
   const v = S.viewer, ssc = v.scene.screenSpaceCameraController, T = Cesium.CameraEventType;
   ssc.minimumZoomDistance = EYE_MIN_M;
   ssc.maximumZoomDistance = EYE_MAX_M;
+  // Cesium's defaults move the camera at most 10% of the way per wheel step, which feels
+  // slow on a trackpad. These roughly double each step.
+  ssc.zoomFactor = 10;
+  ssc.maximumMovementRatio = 0.22;
   ssc.zoomEventTypes = [T.RIGHT_DRAG, T.WHEEL, T.PINCH,
     { eventType: T.WHEEL, modifier: Cesium.KeyboardEventModifier.CTRL }];
   const canvas = v.scene.canvas;
@@ -286,7 +291,7 @@ function zoomStep(dir) {
   stopFollow();
   if (is2D()) {
     const h = c.positionCartographic.height;
-    const next = Math.min(EYE_MAX_M, Math.max(EYE_MIN_M * 10, h * (dir > 0 ? 0.5 : 2)));
+    const next = Math.min(EYE_MAX_M, Math.max(EYE_MIN_M * 10, h * (dir > 0 ? 0.35 : 2.8)));
     c.zoomIn(h - next);
     return;
   }
@@ -296,8 +301,22 @@ function zoomStep(dir) {
     || v.scene.globe.pick(ray, v.scene);
   const dist = hit ? Cesium.Cartesian3.distance(c.positionWC, hit) : c.positionCartographic.height;
   const h = c.positionCartographic.height;
-  if (dir > 0) c.zoomIn(Math.min(dist * 0.5, Math.max(0, h - EYE_MIN_M)));
-  else c.zoomOut(Math.min(dist, Math.max(0, EYE_MAX_M - h)));
+  if (dir > 0) c.zoomIn(Math.min(dist * 0.65, Math.max(0, h - EYE_MIN_M)));
+  else c.zoomOut(Math.min(dist * 1.8, Math.max(0, EYE_MAX_M - h)));
+}
+
+// Heavy map work that would make the start-up fly-in stutter waits until it's over:
+// the grey 3D buildings stream a lot of data, so they load once the camera has arrived.
+async function afterIntro() {
+  if (!S.cfg.cesium_token || S.buildings) return;
+  S.buildings = "loading";
+  try {
+    S.buildings = S.viewer.scene.primitives.add(await Cesium.createOsmBuildingsAsync());
+  } catch (e) {
+    console.warn(e);
+    S.buildings = null;
+  }
+  applyBasemap();
 }
 
 function bindMap() {
@@ -383,7 +402,11 @@ function bindControls() {
     const row = e.target.closest(".evt.go");
     if (row) openEvent(row.dataset.kind, row.dataset.track);
   });
-  $("tl").addEventListener("mouseleave", () => { $("tip").hidden = true; });
+  $("tl").addEventListener("mouseleave", () => { $("tip").hidden = true; S.tlMouse = null; moveTimelineCross(-1); });
+  $("tl").addEventListener("mousemove", (e) => {
+    S.tlMouse = e.clientX - $("tl").getBoundingClientRect().left;
+    moveTimelineCross(S.tlMouse);
+  });
 
   // map controls
   $("btn-home").addEventListener("click", () => { stopFollow(); homeView(1.2); renderInspector(); renderNote(); });
@@ -435,6 +458,7 @@ function bindControls() {
 
   $("btn-play").addEventListener("click", () => setPlayback({ paused: !(S.playback && S.playback.paused) }));
   $("privacy").addEventListener("click", () => setPrivacy(!S.privacy));
+  $("alerts").addEventListener("click", () => { S.filter = "suspect"; renderList(); });
   bindOverview();
   const prof = $("profile-svg");
   prof.addEventListener("click", (e) => {
@@ -488,12 +512,12 @@ function setSite(site) {
   if (S.site) return;
   S.site = site;
   const v = S.viewer;
-  $("mode").textContent = { sim: "Simulation", replay: "Replay", live: "Live" }[site.mode] || site.mode;
+  $("mode").lastChild.textContent = { sim: "Simulation", replay: "Replay", live: "Live" }[site.mode] || site.mode;
   $("mode").className = `val ${site.mode}`;
   const o = site.origin;
   S.groundHeight = v.terrainProvider instanceof Cesium.EllipsoidTerrainProvider ? 0 : o.alt_m;
   // intro.js: from the whole Earth down to the site (an old cached page may lack it)
-  if (typeof introFly === "function") introFly(); else homeView(0);
+  if (typeof introFly === "function") introFly(); else { homeView(0); afterIntro(); }
   const atGround = (pts) => Cesium.Cartesian3.fromDegreesArrayHeights(pts.flatMap(([lo, la]) => [lo, la, S.groundHeight]));
 
   for (const g of site.geofences || []) {
@@ -651,7 +675,7 @@ async function applyBasemap() {
   if (S.photoreal) S.photoreal.show = photo;
   v.scene.globe.show = !photo;
   for (let i = 0; i < v.imageryLayers.length; i++) v.imageryLayers.get(i).show = !S.privacy;
-  if (S.buildings) S.buildings.show = !photo && !S.privacy && !S.flat;
+  if (S.buildings && S.buildings !== "loading") S.buildings.show = !photo && !S.privacy && !S.flat;
 }
 
 // ---------- map overlays ----------
@@ -928,7 +952,8 @@ function totalRate() {
 // Scope: every track by range and bearing from the site, north up, like a radar
 // operator's display. The blue wedge is where the camera looks, the blue outline is how
 // far the receivers have actually heard something, amber dashes are camera sightings no
-// broadcast explains. Lines from each track show where it will be in 60 s.
+// broadcast explains. Lines from each track show where it will be in 60 s, fading dots
+// where it was over the last minute. The rotating sweep is decoration (style.css).
 function renderScopeRange() {
   const rings = UNITS[S.units].rings;
   S.scopeIdx = Math.min(S.scopeIdx, rings.length - 1);
@@ -960,8 +985,12 @@ function renderScope() {
     svg("clipPath", { id: "scope-clip" }, svg("circle", { cx, cy, r: R })),
     svg("radialGradient", { id: "scope-beam", cx, cy, r: R, gradientUnits: "userSpaceOnUse" },
       svg("stop", { offset: "0", "stop-color": COLOR.sensor, "stop-opacity": "0.03" }),
-      svg("stop", { offset: "1", "stop-color": COLOR.sensor, "stop-opacity": "0.32" }))),
-  svg("circle", { class: "disc", cx, cy, r: R })];
+      svg("stop", { offset: "1", "stop-color": COLOR.sensor, "stop-opacity": "0.32" })),
+    svg("radialGradient", { id: "scope-disc", cx, cy, r: R, gradientUnits: "userSpaceOnUse" },
+      svg("stop", { offset: "0", "stop-color": "#0e1d24" }),
+      svg("stop", { offset: "0.75", "stop-color": "#08121a" }),
+      svg("stop", { offset: "1", "stop-color": "#0b1820" }))),
+  svg("circle", { class: "disc", cx, cy, r: R, fill: "url(#scope-disc)" })];
   const inner = svg("g", { "clip-path": "url(#scope-clip)" });
   const cam = S.cameraSensor;
   if (cam && cam.heading_deg != null && S.layers.coverage) {
@@ -996,16 +1025,19 @@ function renderScope() {
   });
   kids.push(svg("line", { class: "cross", x1: cx - R, x2: cx + R, y1: cy, y2: cy }),
     svg("line", { class: "cross", x1: cx, x2: cx, y1: cy - R, y2: cy + R }));
-  for (let b = 0; b < 360; b += 10) {
-    const major = b % 30 === 0, s = Math.sin(rad(b)), c = Math.cos(rad(b));
-    kids.push(svg("line", { class: `tick${major ? " major" : ""}`, x1: cx + R * s, y1: cy - R * c,
-      x2: cx + (R + (major ? 6 : 3)) * s, y2: cy - (R + (major ? 6 : 3)) * c }));
+  kids.push(svg("circle", { class: "bezel", cx, cy, r: R + 7 }));
+  for (let b = 0; b < 360; b += 5) {
+    const major = b % 30 === 0, mid = b % 10 === 0, s = Math.sin(rad(b)), c = Math.cos(rad(b));
+    const len = major ? 7 : mid ? 4 : 2;
+    kids.push(svg("line", { class: `tick${major ? " major" : mid ? "" : " fine"}`, x1: cx + R * s, y1: cy - R * c,
+      x2: cx + (R + len) * s, y2: cy - (R + len) * c }));
     if (!major) continue;
     const card = { 0: "N", 90: "E", 180: "S", 270: "W" }[b];
     kids.push(svg("text", { class: card ? "card" : "", x: cx + (R + 15) * s, y: cy - (R + 15) * c + 3.5, "text-anchor": "middle" },
       card || String(b).padStart(3, "0")));
   }
-  kids.push(svg("rect", { class: "site", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7 }));
+  kids.push(svg("circle", { class: "site-pulse", cx, cy, r: 9, style: phase(2400) }),
+    svg("rect", { class: "site", x: cx - 3.5, y: cy - 3.5, width: 7, height: 7 }));
   // tracks
   let beyond = 0;
   for (const t of shownTracks()) {
@@ -1013,6 +1045,13 @@ function renderScope() {
     const key = status(t);
     const [px, py] = xyRB(t.range_m, t.bearing_deg);
     const grp = svg("g", { class: "blip", "data-id": t.id });
+    // where it was over the last minute: about one dot every 8 s, fading with age
+    const tr = t.trail || [];
+    for (let i = tr.length - 1, n = 0; i >= 0 && n < 7; i -= Math.max(1, Math.round(tr.length / 7)), n++) {
+      if (n === 0) continue;
+      const [hx, hy] = xyLL(tr[i][0], tr[i][1]);
+      grp.append(svg("circle", { class: `hist s-${key}`, cx: hx, cy: hy, r: 1.3, "fill-opacity": (0.75 - n * 0.1).toFixed(2) }));
+    }
     if (!t.coasting && t.speed_mps > 5) {
       const [qx, qy] = xyLL(...offsetLatLon(t.lat, t.lon, t.heading_deg, t.speed_mps * 60));
       grp.append(svg("line", { class: `vec s-${key}`, x1: px, y1: py, x2: qx, y2: qy }));
@@ -1023,6 +1062,13 @@ function renderScope() {
     grp.append(svg("circle", { class: "hit", cx: px, cy: py, r: 8 }),
       svg("g", { transform: `rotate(${t.drone ? 0 : Math.round(t.heading_deg)} ${px.toFixed(1)} ${py.toFixed(1)})` }, gl));
     const hot = selected("track", t.id) || S.hover === t.id;
+    if (selected("track", t.id)) {
+      // range and bearing from the site, read off like an operator would
+      const U = UNITS[S.units], [rv, ru, rd] = U.rng(t.range_m);
+      kids.push(svg("line", { class: "rbl", x1: cx, y1: cy, x2: px, y2: py }),
+        svg("text", { class: "rbl-t", x: (cx + px) / 2 + 6, y: (cy + py) / 2 - 6 },
+          `${rv.toFixed(rd)} ${ru}  ${bearingText(t.bearing_deg)}`));
+    }
     if (hot) grp.append(selBracket(px, py, 9));
     if (hot || key === "suspect") grp.append(svg("text", { class: `bl ${key}`, x: px + 10, y: py - 7 }, name(t)));
     kids.push(grp);
@@ -1334,6 +1380,7 @@ function connect() {
 function onSnapshot(snap) {
   S.snap = snap;
   S.wall = performance.now();
+  recordPicture(snap);
   S.playback = snap.playback || null;
   S.clockRate = S.playback ? (S.playback.paused ? 0 : S.playback.speed) : 1;
   const seen = new Set();
@@ -1574,7 +1621,18 @@ function renderTop() {
   const snap = S.snap;
   if (!snap) return;
   $("clock").textContent = `${fmtTime(snap.ts)}Z`;
-  $("fusion").textContent = snap.stats.fusion_ms != null ? `${fmtNum(snap.stats.fusion_ms, 1)} ms` : "-";
+  const ms = snap.stats.fusion_ms;
+  $("fusion").textContent = ms != null ? `${fmtNum(ms, 1)}\u202Fms` : "-";  // thin no-break space: never wraps
+  if (ms != null && snap.ts !== S.fusionAt) {
+    S.fusionAt = snap.ts;
+    S.fusionHist.push(ms);
+    if (S.fusionHist.length > 120) S.fusionHist.shift();  // a minute at two updates a second
+  }
+  renderFusionSpark();
+  const suspects = shownTracks().filter((t) => status(t) === "suspect").length;
+  $("alerts").classList.toggle("hot", suspects > 0);
+  $("alert-n").textContent = suspects;
+  $("alert-sub").textContent = suspects ? (suspects === 1 ? "suspect" : "suspects") : "clear";
   const chips = (snap.sensors || []).map((s) => {
     const b = el("button", `chip${selected("sensor", s.id) ? " on" : ""}`);
     b.type = "button";
@@ -1585,6 +1643,17 @@ function renderTop() {
     return b;
   });
   $("sensor-chips").replaceChildren(...chips);
+}
+// A minute of fusion times as a sparkline; the line turns amber past half the budget.
+function renderFusionSpark() {
+  const g = $("fusion-spark"), h = S.fusionHist;
+  if (h.length < 2) { g.replaceChildren(); return; }
+  const W = 64, H = 16, top = Math.max(20, ...h) * 1.15;
+  const pts = h.map((v, i) => `${((i / 119) * W + (W - ((h.length - 1) / 119) * W)).toFixed(1)},${(H - 1 - (v / top) * (H - 2)).toFixed(1)}`);
+  const hot = h[h.length - 1] > 250;
+  g.replaceChildren(svg("polyline", { points: pts.join(" "), class: hot ? "hot" : "" }),
+    svg("circle", { cx: W - 1.5, cy: pts[pts.length - 1].split(",")[1], r: 1.6, class: hot ? "hot" : "" }));
+  $("fusion").classList.toggle("hot", hot);
 }
 const sensorWord = (st) => ({ live: "Live", stale: "Stale", offline: "Offline", not_seen: "Not heard" }[st] || st);
 function sensorStatusText(s) {
@@ -1961,49 +2030,177 @@ function renderEvents() {
   renderTimeline();
 }
 
-// The last 15 minutes, one lane per kind of event. Hover for the message, click to open it.
+// The last 15 minutes of data time, in two parts.
+//  - Picture band (top): how many tracks were trusted, checking, suspect or without ID at
+//    each moment, stacked. Recorded from the snapshots since the page opened.
+//  - Event lanes: one per kind, with its count. A spoof alert is drawn as a bar from the
+//    moment the track was flagged until it was cleared, or up to now while it still is.
+// Hover anywhere for a time crosshair, hover a mark or bar for the message, click to open.
+const TL_ORDER = ["trusted", "checking", "noid", "suspect"];  // bottom to top in the band
+function recordPicture(snap) {
+  const h = S.picHist;
+  if (h.length && h[h.length - 1][0] === snap.ts) return;
+  const n = { trusted: 0, checking: 0, noid: 0, suspect: 0 };
+  for (const t of shownTracks()) n[status(t)]++;
+  h.push([snap.ts, n]);
+  while (h.length && snap.ts - h[0][0] > TIMELINE_MS) h.shift();
+}
+
+// Each spoof alert with when it ended: the next "cleared" for the same track, or now
+// (still open) if the track is still flagged, or nothing if the track has gone.
+function spoofEpisodes(alerts, now) {
+  const eps = [];
+  const sorted = [...alerts].sort((a, b) => a.ts - b.ts);
+  for (const a of sorted) {
+    if (a.kind !== "spoof_suspected") continue;
+    const clear = sorted.find((c) => c.kind === "cleared" && c.track_id === a.track_id && c.ts > a.ts);
+    const t = S.snap.tracks.find((x) => x.id === a.track_id);
+    const open = !clear && t && status(t) === "suspect";
+    eps.push({ a, end: clear ? clear.ts : open ? now : null, open, name: t ? name(t) : a.track_id });
+  }
+  return eps;
+}
+
 function renderTimeline() {
   const g = $("tl");
   if (!S.snap) return;
   const W = g.clientWidth, H = g.clientHeight;
   if (!W || !H) return;
   g.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  const L = 74, R = 8, B = 16, laneH = (H - B - 2) / EVENT_KINDS.length;
-  const now = S.snap.ts;
-  const x = (ms) => L + (W - L - R) * (1 - (now - ms) / TIMELINE_MS);
-  const kids = [];
-  EVENT_KINDS.forEach(([, label], i) => {
-    const yc = 2 + laneH * (i + 0.5);
-    kids.push(svg("line", { class: "lane", x1: L, x2: W - R, y1: yc, y2: yc }),
-      svg("text", { class: "lane-name", x: 12, y: yc + 3 }, label));
+  const L = 96, R = 12, B = 17, T = 4;
+  const bandH = Math.max(22, Math.min(36, (H - B - T) * 0.3));
+  const laneTop = T + bandH + 8, laneH = (H - B - laneTop) / EVENT_KINDS.length;
+  const now = S.snap.ts, x0 = now - TIMELINE_MS;
+  const x = (ms) => L + (W - L - R) * ((ms - x0) / TIMELINE_MS);
+  const alerts = S.snap.alerts.filter(alertShown).filter((a) => now - a.ts <= TIMELINE_MS);
+  const kids = [svg("defs", {},
+    svg("linearGradient", { id: "tl-now", x1: 0, x2: 1 },
+      svg("stop", { offset: 0, "stop-color": "#7fa3ad", "stop-opacity": 0 }),
+      svg("stop", { offset: 1, "stop-color": "#7fa3ad", "stop-opacity": 0.14 })))];
+
+  // grid: a faint line each minute, a UTC time every 3 minutes
+  for (let m = 0; m <= 15; m++) {
+    const ms = Math.floor(now / 60000) * 60000 - m * 60000;
+    if (ms < x0) break;
+    const xm = x(ms), label = m % 3 === 0;
+    kids.push(svg("line", { class: label ? "grid major" : "grid", x1: xm, x2: xm, y1: T, y2: H - B + (label ? 4 : 2) }));
+    if (label && xm > L + 20 && xm < W - R - 60) kids.push(svg("text", { class: "tick", x: xm, y: H - 4, "text-anchor": "middle" }, fmtTime(ms).slice(0, 5)));
+  }
+  // the last minute glows a little, so "now" is easy to find
+  kids.push(svg("rect", { x: x(now - 60000), y: T, width: x(now) - x(now - 60000), height: H - B - T, fill: "url(#tl-now)" }));
+
+  // picture band
+  kids.push(svg("text", { class: "lane-name", x: 12, y: T + bandH / 2 + 3 }, "Picture"));
+  kids.push(svg("rect", { class: "band-bg", x: L, y: T, width: W - L - R, height: bandH }));
+  const hist = S.picHist.filter(([ts]) => ts >= x0);
+  if (hist.length > 1) {
+    const top = Math.max(4, ...hist.map(([, n]) => n.trusted + n.checking + n.noid + n.suspect));
+    const yOf = (v) => T + bandH - (v / top) * (bandH - 2);
+    let below = hist.map(() => 0);
+    for (const key of TL_ORDER) {
+      const above = hist.map(([, n], i) => below[i] + n[key]);
+      if (above.some((v, i) => v !== below[i])) {
+        const up = hist.map(([ts], i) => `${x(ts).toFixed(1)},${yOf(above[i]).toFixed(1)}`);
+        const down = hist.map(([ts], i) => `${x(ts).toFixed(1)},${yOf(below[i]).toFixed(1)}`).reverse();
+        kids.push(svg("polygon", { class: `area a-${key}`, points: [...up, ...down].join(" ") }),
+          svg("polyline", { class: `edge a-${key}`, points: up.join(" ") }));
+      }
+      below = above;
+    }
+    const last = hist[hist.length - 1][1];
+    kids.push(svg("text", { class: "band-now", x: W - R - 4, y: T + 10, "text-anchor": "end" },
+      `${last.trusted + last.checking + last.noid + last.suspect} tracks`));
+  } else {
+    kids.push(svg("text", { class: "tick", x: L + 8, y: T + bandH / 2 + 3 }, "Builds up from when the page opened"));
+  }
+
+  // lanes, with how many of each kind are in the window
+  const laneOf = Object.fromEntries(EVENT_KINDS.map(([k], i) => [k, i]));
+  const yc = (k) => laneTop + laneH * (laneOf[k] + 0.5);
+  EVENT_KINDS.forEach(([k, label]) => {
+    const n = alerts.filter((a) => a.kind === k).length;
+    kids.push(svg("line", { class: "lane", x1: L, x2: W - R, y1: yc(k), y2: yc(k) }),
+      svg("text", { class: `lane-name${n ? " has" : ""}`, x: 12, y: yc(k) + 3.5 }, label),
+      svg("text", { class: `lane-n k-${k}${n ? " has" : ""}`, x: L - 10, y: yc(k) + 3.5, "text-anchor": "end" }, String(n)));
   });
   kids.push(svg("line", { class: "axis", x1: L, x2: W - R, y1: H - B, y2: H - B }));
-  for (let m = 1; m < 15; m++) {
-    if (m % 5) kids.push(svg("line", { class: "minor", x1: x(now - m * 60000), x2: x(now - m * 60000), y1: H - B, y2: H - B + 2 }));
-  }
-  kids.push(svg("line", { class: "now", x1: x(now), x2: x(now), y1: 2, y2: H - B }));
-  for (const m of [15, 10, 5, 0]) {
-    const xm = x(now - m * 60000);
-    kids.push(svg("line", { class: "axis", x1: xm, x2: xm, y1: H - B, y2: H - B + 4 }),
-      svg("text", { x: xm, y: H - 3, "text-anchor": m === 0 ? "end" : m === 15 ? "start" : "middle" }, m ? `-${m} min` : "now"));
-  }
-  const lane = Object.fromEntries(EVENT_KINDS.map(([k], i) => [k, i]));
+
   const tip = $("tip");
-  for (const a of S.snap.alerts.filter(alertShown)) {
-    if (now - a.ts > TIMELINE_MS || !(a.kind in lane)) continue;
-    const yc = 2 + laneH * (lane[a.kind] + 0.5);
-    const xe = x(a.ts);
-    const mark = svg("path", { class: "ev", d: `M${xe} ${yc - 6}L${xe + 4.5} ${yc}L${xe} ${yc + 6}L${xe - 4.5} ${yc}Z`, fill: EVENT_COLOR[a.kind] });
-    mark.addEventListener("mousemove", (e) => {
-      tip.replaceChildren(el("b", null, `${fmtTime(a.ts)}Z  `), document.createTextNode(a.message));
+  const hover = (node, text) => {
+    node.addEventListener("mousemove", (e) => {
+      tip.replaceChildren(...text());
       tip.hidden = false;
       tip.style.left = `${Math.min(e.clientX + 12, innerWidth - 330)}px`;
       tip.style.top = `${e.clientY - 44}px`;
     });
+    node.addEventListener("mouseleave", () => { tip.hidden = true; });
+  };
+
+  // spoof alerts as bars, stacked into rows when they overlap
+  const rowsEnd = [];
+  const rowH = Math.max(3, Math.min(6, laneH / 3 - 1));
+  for (const ep of spoofEpisodes(alerts, now)) {
+    const xs = x(ep.a.ts), xe = ep.end != null ? x(ep.end) : xs;
+    let row = rowsEnd.findIndex((end) => end < xs - 2);
+    if (row < 0) { row = rowsEnd.length; rowsEnd.push(0); }
+    rowsEnd[row] = Math.max(xe, xs + 40);
+    if (row > 2) continue;
+    const y = yc("spoof_suspected") - laneH / 2 + 2 + row * (rowH + 1.5);
+    const grp = svg("g", { class: `ep${ep.open ? " open" : ""}` });
+    if (xe - xs > 1) grp.append(svg("rect", { class: "bar", x: xs, y, width: xe - xs, height: rowH }));
+    if (ep.open) grp.append(svg("circle", { class: "pulse", cx: xe, cy: y + rowH / 2, r: 3, style: phase(1200) }));
+    if (xe - xs > 46) grp.append(svg("text", { class: "ep-name", x: xs + 4, y: y + rowH - 0.5 }, ep.name));
+    hover(grp, () => [el("b", null, `${ep.name}  `), document.createTextNode(ep.end == null
+      ? `flagged at ${fmtTime(ep.a.ts)}Z; no longer in view`
+      : `flagged ${fmtTime(ep.a.ts)}Z, ${ep.open ? "still flagged" : `cleared ${fmtTime(ep.end)}Z`} (${fmtDur(ep.end - ep.a.ts)})`)]);
+    grp.addEventListener("click", () => { tip.hidden = true; openEvent(ep.a.kind, ep.a.track_id); });
+    kids.push(grp);
+  }
+
+  // every event as a mark: diamond spoof, circle cleared, square zone, triangle unknown
+  const shape = {
+    spoof_suspected: (cx, cy) => `M${cx} ${cy - 5}L${cx + 4} ${cy}L${cx} ${cy + 5}L${cx - 4} ${cy}Z`,
+    cleared: (cx, cy) => `M${cx - 3.5} ${cy}a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0`,
+    geofence: (cx, cy) => `M${cx - 3.5} ${cy - 3.5}h7v7h-7Z`,
+    unidentified: (cx, cy) => `M${cx} ${cy - 4.5}L${cx + 4.5} ${cy + 3.5}H${cx - 4.5}Z`,
+  };
+  for (const a of alerts) {
+    if (!(a.kind in laneOf)) continue;
+    const cy = a.kind === "spoof_suspected" ? yc(a.kind) + laneH / 2 - 4 : yc(a.kind);
+    const mark = svg("path", { class: `ev k-${a.kind}`, d: shape[a.kind](x(a.ts), cy) });
+    hover(mark, () => [el("b", null, `${fmtTime(a.ts)}Z  `), document.createTextNode(a.message)]);
     mark.addEventListener("click", () => { tip.hidden = true; openEvent(a.kind, a.track_id); });
     kids.push(mark);
   }
+
+  // now, and the hover crosshair (moved by the mouse handler without a redraw)
+  kids.push(svg("line", { class: "now", x1: x(now), x2: x(now), y1: T, y2: H - B }),
+    svg("text", { class: "now-t", x: x(now) - 4, y: H - 4, "text-anchor": "end" }, `${fmtTime(now)}Z`));
+  const cross = svg("g", { class: "cross", id: "tl-cross", visibility: "hidden" },
+    svg("line", { y1: T, y2: H - B }), svg("text", { y: T + 9 }));
+  kids.push(cross);
   g.replaceChildren(...kids);
+  S.tlScale = { L, R, W, x0 };
+  if (S.tlMouse != null) moveTimelineCross(S.tlMouse);
+}
+// Charts are redrawn twice a second, which would restart a looping CSS animation each
+// time. Starting it part-way through, by the clock, keeps it running smoothly.
+const phase = (periodMs) => `animation-delay: -${Math.round(performance.now() % periodMs)}ms`;
+const fmtDur = (ms) => {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+};
+function moveTimelineCross(px) {
+  const c = $("tl-cross"), sc = S.tlScale;
+  if (!c || !sc || px < sc.L || px > sc.W - sc.R) { if (c) c.setAttribute("visibility", "hidden"); return; }
+  const ms = sc.x0 + ((px - sc.L) / (sc.W - sc.L - sc.R)) * TIMELINE_MS;
+  const ago = S.snap.ts - ms;
+  c.setAttribute("visibility", "visible");
+  const [line, text] = c.children;
+  line.setAttribute("x1", px); line.setAttribute("x2", px);
+  text.setAttribute("x", px + (px > sc.W - 150 ? -6 : 6));
+  text.setAttribute("text-anchor", px > sc.W - 150 ? "end" : "start");
+  text.textContent = `${fmtTime(ms)}Z  -${fmtDur(ago)}`;
 }
 
 function renderPlayback() {
@@ -2027,7 +2224,8 @@ function setupCollapse() {
   const closed = new Set(JSON.parse(localStorage.getItem("tessera.collapsed") || "[]"));
   for (const box of document.querySelectorAll("#overview > .box")) {
     const head = box.querySelector(".phead");
-    const name = head.querySelector("h2").textContent;
+    const h2 = head.querySelector("h2");
+    const name = h2.dataset.label || h2.textContent;  // intro.js may be decoding the text
     const apply = () => {
       box.classList.toggle("collapsed", closed.has(name));
       head.setAttribute("aria-expanded", String(!closed.has(name)));
@@ -2048,7 +2246,6 @@ function setupCollapse() {
   }
 }
 setupCollapse();
-if (typeof bootPanels === "function") bootPanels();  // intro.js: the panels power on in turn
 
 init().then(() => {
   sessionStorage.removeItem("tessera.refetched");
@@ -2062,6 +2259,7 @@ init().then(() => {
     location.replace(`/?fresh=${Date.now()}`);
     return;
   }
+  if (typeof endIntro === "function") endIntro(false);
   const note = $("map-note");
   note.hidden = false;
   note.textContent = `The map failed to start: ${e.message}. Try a hard reload (Cmd+Shift+R).`;

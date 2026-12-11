@@ -27,7 +27,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; color: var(--ink); font: 12px/1.4 var(--sans); -webkit-font-smoothing: antialiased; }
-body { display: grid; grid-template-rows: 42px 1fr 168px; overflow: hidden; min-width: 1180px;
+body { display: grid; grid-template-rows: 48px 1fr 176px; overflow: hidden; min-width: 1180px;
   background: var(--bg) radial-gradient(rgba(127, 163, 173, .09) 1px, transparent 1.3px) 0 0 / 14px 14px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 1px solid var(--hud); outline-offset: 1px; }
@@ -91,17 +91,43 @@ h2, h3, h4 { margin: 0; font-weight: 600; }
   background: linear-gradient(180deg, #0b1116, #070b0e); }
 #topbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 3px; pointer-events: none;
   background: repeating-linear-gradient(90deg, var(--hud-dim) 0 1px, transparent 1px 9px); opacity: .7; }
-#topbar > * { height: 100%; display: flex; align-items: center; }
-.brand { gap: 10px; padding: 0 18px; border-right: 1px solid var(--line-2); }
-.brand .word { font: 600 12px/1 var(--sans); letter-spacing: .34em; color: var(--ink); }
-.seg { gap: 9px; padding: 0 14px; border-right: 1px solid var(--line); }
-.seg .val { font: 11px var(--mono); letter-spacing: .06em; color: var(--ink); text-transform: uppercase; font-variant-numeric: tabular-nums; }
+#topbar > * { height: 100%; display: flex; align-items: center; flex: none; }
+.brand { gap: 11px; padding: 0 20px 0 16px; border-right: 1px solid var(--line-2);
+  background: linear-gradient(90deg, rgba(127, 163, 173, .07), transparent); }
+.brand .bw { display: flex; flex-direction: column; gap: 4px; }
+.brand .word { font: 600 13px/1 var(--sans); letter-spacing: .36em; color: var(--ink); }
+.brand .tag { font: 9px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-4); }
+/* each segment is a small instrument: a label over its reading */
+.seg { flex-direction: column; align-items: flex-start !important; justify-content: center; gap: 4px;
+  padding: 0 16px; border-right: 1px solid var(--line); position: relative; text-align: left; }
+.seg .lbl { font-size: 9px; line-height: 1; letter-spacing: .14em; color: var(--ink-4); white-space: nowrap; }
+.seg .val { display: flex; align-items: center; gap: 7px; white-space: nowrap; line-height: 1;
+  font: 12px/1 var(--mono); letter-spacing: .06em; color: var(--ink); text-transform: uppercase; font-variant-numeric: tabular-nums; }
+#mode i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-4); }
 #mode.sim { color: var(--checking); }
+#mode.sim i { background: var(--checking); box-shadow: 0 0 6px var(--checking); animation: pulse 2s ease-in-out infinite; }
+#mode.replay { color: var(--sensor); }
+#mode.replay i { background: var(--sensor); }
 #mode.live { color: var(--trusted); }
+#mode.live i { background: var(--trusted); box-shadow: 0 0 6px var(--trusted); animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.seg.alerts { cursor: pointer; min-width: 92px; transition: background .2s; }
+.seg.alerts:hover { background: var(--panel-2); }
+.seg.alerts b { font-weight: 600; font-size: 14px; color: var(--ink-2); }
+.seg.alerts #alert-sub { font-size: 10px; color: var(--ink-3); }
+.seg.alerts.hot { background: linear-gradient(180deg, rgba(255, 77, 77, .14), rgba(255, 77, 77, .04)); }
+.seg.alerts.hot::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: var(--suspect); box-shadow: 0 0 8px var(--suspect); animation: pulse 1.4s ease-in-out infinite; }
+.seg.alerts.hot b, .seg.alerts.hot #alert-sub { color: var(--suspect); }
+.seg.alerts.hot .lbl { color: #ff9a9a; }
+.val.fusion #fusion.hot { color: var(--checking); }
+#fusion-spark polyline { fill: none; stroke: var(--hud); stroke-width: 1.2; stroke-linejoin: round; }
+#fusion-spark circle { fill: var(--ink); }
+#fusion-spark .hot { stroke: var(--checking); fill: var(--checking); }
 .spacer { flex: 1; }
 #topbar > #truth, #topbar > #privacy { height: 24px; margin-right: 10px; }
 .chips { display: flex; gap: 6px; }
-.chip { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; white-space: nowrap;
+.chip { display: flex; align-items: center; gap: 6px; height: 19px; padding: 0 7px; white-space: nowrap;
   border: 1px solid var(--line-2); font: 10px/1 var(--mono); color: var(--ink-2); }
 .chip:hover { border-color: var(--hud); color: var(--ink); }
 .chip.on { border-color: var(--ink); color: var(--ink); }
@@ -236,9 +262,29 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 .scale i { display: block; height: 5px; border: 1px solid var(--ink-2); border-top: 0; }
 
 /* ---- overview (right column, nothing selected) ---- */
+.scope-wrap { position: relative; }
 #scope { display: block; width: 100%; aspect-ratio: 1; }
+/* the sweep: a soft wedge that turns once every 4 s over the disc (decoration; it sits
+   24 px in, where renderScope draws the disc's edge). Only its rotation moves. */
+.scope-wrap .sweep { position: absolute; inset: 24px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(from 0deg, rgba(127, 200, 220, 0) 0deg, rgba(127, 200, 220, 0) 300deg,
+    rgba(127, 200, 220, .05) 330deg, rgba(160, 225, 240, .22) 358deg, rgba(220, 250, 255, .55) 360deg);
+  mix-blend-mode: screen; will-change: transform; animation: sweep 4s linear infinite; }
+@keyframes sweep { to { transform: rotate(360deg); } }
+#scope .bezel { fill: none; stroke: var(--line); }
+#scope .tick.fine { stroke: var(--line-2); }
+#scope .hist { stroke: none; }
+#scope .hist.s-trusted { fill: var(--trusted); }
+#scope .hist.s-checking { fill: var(--checking); }
+#scope .hist.s-suspect { fill: var(--suspect); }
+#scope .hist.s-noid { fill: var(--noid); }
+#scope .rbl { stroke: var(--ink-2); stroke-dasharray: 3 3; stroke-width: 1; }
+#scope text.rbl-t { fill: var(--ink); font-size: 10px; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+#scope .site-pulse { fill: none; stroke: var(--sensor); stroke-width: 1; transform-box: fill-box; transform-origin: center;
+  animation: site-pulse 2.4s ease-out infinite; }
+@keyframes site-pulse { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(2.2); opacity: 0; } }
 #scope text { font: 10px var(--mono); fill: var(--ink-3); }
-#scope .disc { fill: rgba(9, 16, 21, .85); stroke: var(--line-2); }
+#scope .disc { stroke: var(--hud-dim); }
 #scope .ring { fill: none; stroke: var(--hud-dim); stroke-width: 1; }
 #scope .ring.outer { stroke: var(--hud); stroke-opacity: .55; }
 #scope .cross { stroke: var(--line-2); stroke-dasharray: 2 4; }
@@ -368,13 +414,42 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 .timeline { min-width: 0; }
 #tl { flex: 1 1 0; width: 100%; height: 0; min-height: 0; }  /* fill the box, ignore the viewBox's own size */
 #tl text { font: 10px var(--mono); fill: var(--ink-3); }
-#tl .lane-name { font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; fill: var(--ink-3); }
-#tl .lane { stroke: var(--line-2); stroke-dasharray: 1 3; }
+#tl .lane-name { font: 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; fill: var(--ink-4); }
+#tl .lane-name.has { fill: var(--ink-2); }
+#tl .lane-n { font: 600 11px var(--mono); fill: var(--ink-4); }
+#tl .lane-n.has.k-spoof_suspected { fill: var(--suspect); }
+#tl .lane-n.has.k-cleared { fill: var(--trusted); }
+#tl .lane-n.has.k-geofence { fill: var(--zone); }
+#tl .lane-n.has.k-unidentified { fill: var(--checking); }
+#tl .lane { stroke: var(--line-2); stroke-dasharray: 1 4; }
+#tl .grid { stroke: var(--line); }
+#tl .grid.major { stroke: var(--line-2); }
+#tl .tick { fill: var(--ink-4); font-size: 9px; letter-spacing: .06em; }
 #tl .axis { stroke: var(--line-2); }
-#tl .minor { stroke: var(--line-2); }
-#tl .now { stroke: var(--hud); stroke-dasharray: 2 2; }
-#tl .ev { cursor: pointer; }
+#tl .band-bg { fill: rgba(127, 163, 173, .03); stroke: var(--line); }
+#tl .area { stroke: none; }
+#tl .edge { fill: none; stroke-width: 1; }
+#tl .a-trusted { fill: rgba(66, 214, 194, .2); stroke: rgba(66, 214, 194, .7); }
+#tl .a-checking { fill: rgba(242, 179, 61, .25); stroke: rgba(242, 179, 61, .8); }
+#tl .a-noid { fill: rgba(141, 153, 166, .22); stroke: rgba(141, 153, 166, .6); }
+#tl .a-suspect { fill: rgba(255, 77, 77, .35); stroke: var(--suspect); }
+#tl .edge.a-trusted, #tl .edge.a-checking, #tl .edge.a-noid, #tl .edge.a-suspect { fill: none; }
+#tl .band-now { fill: var(--ink-3); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+#tl .ep { cursor: pointer; }
+#tl .ep .bar { fill: rgba(255, 77, 77, .22); stroke: rgba(255, 77, 77, .75); stroke-width: 1; }
+#tl .ep:hover .bar { fill: rgba(255, 77, 77, .4); }
+#tl .ep .ep-name { font-size: 8.5px; fill: #ffb3b3; letter-spacing: .04em; pointer-events: none; }
+#tl .ep .pulse { fill: var(--suspect); animation: pulse 1.2s ease-in-out infinite; }
+#tl .ev { cursor: pointer; stroke: var(--bg); stroke-width: 1; }
+#tl .ev.k-spoof_suspected { fill: var(--suspect); }
+#tl .ev.k-cleared { fill: var(--trusted); }
+#tl .ev.k-geofence { fill: var(--zone); }
+#tl .ev.k-unidentified { fill: var(--checking); }
 #tl .ev:hover { stroke: var(--ink); stroke-width: 1.5; }
+#tl .now { stroke: var(--hud); stroke-width: 1.5; }
+#tl .now-t { fill: var(--hud); font-size: 9px; }
+#tl .cross line { stroke: var(--ink-3); stroke-dasharray: 2 2; }
+#tl .cross text { fill: var(--ink); font-size: 9px; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
 .log { min-height: 0; }
 .evt { display: grid; grid-template-columns: 62px 64px 1fr; gap: 8px; align-items: baseline;
   padding: 5px 12px; border-bottom: 1px solid var(--line); border-left: 2px solid transparent; }
@@ -409,65 +484,70 @@ main { display: grid; grid-template-columns: 340px 1fr 352px; min-height: 0; pad
 .srow .dot { justify-self: center; }
 
 /* ---- start-up sequence (intro.js) ---- */
-/* Panels open from a thin bright line, flicker once and settle; a scan line sweeps each
-   one and its corner brackets glow, then fade to their usual steel. --i is each panel's
-   place in the order, set by intro.js. */
-@property --c { syntax: "<color>"; inherits: false; initial-value: #2f4752; }
-body.boot :where(.box, #mapwrap, #topbar > *) {
-  --d: calc(150ms + var(--i, 0) * 70ms);
-  animation: boot-open .75s cubic-bezier(.2, .7, .2, 1) var(--d) both;
+/* Only transform and opacity move, so the graphics card does the work and the page is
+   never redrawn mid-animation. Each panel opens like an old screen from a bright line,
+   flickers once, a scan line sweeps it and its frame glows, then fades. --i is each
+   panel's place in the order, set by intro.js. */
+body.boot :where(.box, #topbar > *) {
+  --d: calc(80ms + var(--i, 0) * 60ms);
+  will-change: transform, opacity;
+  animation: boot-open .6s cubic-bezier(.2, .8, .2, 1) var(--d) both;
 }
-body.boot .box {
-  animation: boot-open .75s cubic-bezier(.2, .7, .2, 1) var(--d) both,
-             boot-glow 1.6s ease-out var(--d) both;
+body.boot #topbar > * { animation-name: boot-drop; }
+body.boot .box { overflow: hidden; }  /* keeps the scan line inside its panel */
+body.boot .box::before {
+  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  border: 1px solid #bff3ff; box-shadow: 0 0 14px rgba(127, 200, 220, .55), inset 0 0 18px rgba(127, 200, 220, .18);
+  will-change: opacity; animation: boot-glow 1.1s ease-out calc(var(--d) + .2s) both;
 }
 body.boot .box::after {
-  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 3; pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--hud) 18%, #e4fbff 50%, var(--hud) 82%, transparent);
-  box-shadow: 0 0 14px 1px rgba(127, 163, 173, .8);
-  animation: boot-scan .9s ease-in calc(var(--d) + .25s) both;
+  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  background: linear-gradient(180deg, #e4fbff 0, rgba(127, 163, 173, .5) 1px, rgba(127, 163, 173, .12) 2px, transparent 40px);
+  will-change: transform, opacity; animation: boot-scan .8s ease-in calc(var(--d) + .2s) both;
 }
 @keyframes boot-open {
-  0%   { opacity: 0; clip-path: inset(50% 0 50% 0); filter: brightness(2.4); }
-  30%  { opacity: 1; clip-path: inset(49% 0 49% 0); }
-  70%  { clip-path: inset(0); filter: brightness(1.5); }
-  78%  { opacity: .45; }
+  0%   { opacity: 0; transform: scaleY(.015); }
+  35%  { opacity: 1; transform: scaleY(.015); }
+  70%  { transform: scaleY(1); }
+  78%  { opacity: .5; }
   86%  { opacity: 1; }
-  100% { opacity: 1; clip-path: inset(0); filter: none; }
+  100% { opacity: 1; transform: none; }
 }
-@keyframes boot-glow { 0%, 45% { --c: #c8f6ff; } 100% { --c: #2f4752; } }
-@keyframes boot-scan { 0% { top: 0; opacity: 0; } 12%, 85% { opacity: 1; } 100% { top: calc(100% - 2px); opacity: 0; } }
+@keyframes boot-drop { 0% { opacity: 0; transform: translateY(-8px); } 100% { opacity: 1; transform: none; } }
+@keyframes boot-glow { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes boot-scan { 0% { opacity: 0; transform: translateY(0); } 10%, 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(100%); } }
 
-/* the HUD over the map while it flies in from orbit */
-#intro { position: absolute; inset: 0; z-index: 6; pointer-events: none; overflow: hidden;
+/* the HUD over the map while it flies in from orbit (only transform and opacity move) */
+#intro { position: absolute; inset: 0; z-index: 6; pointer-events: none; overflow: hidden; contain: strict;
   font: 11px/1.8 var(--mono); letter-spacing: .12em; color: var(--hud); transition: opacity .55s; }
 #intro.out { opacity: 0; }
-#intro .scan { position: absolute; inset: 0; opacity: .5;
-  background: repeating-linear-gradient(0deg, rgba(127, 163, 173, .06) 0 1px, transparent 1px 3px); }
-#intro .scan::after { content: ""; position: absolute; left: 0; right: 0; height: 90px;
-  background: linear-gradient(180deg, transparent, rgba(127, 163, 173, .12), transparent);
+#intro .scan { position: absolute; inset: 0;
+  background: repeating-linear-gradient(0deg, rgba(127, 163, 173, .05) 0 1px, transparent 1px 3px); }
+#intro .scan i { position: absolute; left: 0; right: 0; top: 0; height: 100%; will-change: transform;
+  background: linear-gradient(180deg, transparent, rgba(127, 163, 173, .13) 8%, transparent 16%);
   animation: intro-sweep 2.6s linear infinite; }
-@keyframes intro-sweep { from { top: -90px; } to { top: 100%; } }
+@keyframes intro-sweep { from { transform: translateY(-16%); } to { transform: translateY(100%); } }
 #intro .reticle { position: absolute; left: 50%; top: 50%; width: 240px; height: 240px; margin: -120px 0 0 -120px;
-  overflow: visible; fill: none; stroke: var(--hud); stroke-width: 1;
-  filter: drop-shadow(0 0 6px rgba(127, 163, 173, .7));
-  transition: transform .7s cubic-bezier(.2, .9, .2, 1), opacity .4s; }
-#intro .reticle * { transform-box: view-box; transform-origin: 50% 50%; transition: stroke .3s; }
-#intro .r1 { stroke-dasharray: 2 7; animation: intro-spin 7s linear infinite; }
-#intro .r2 { stroke-width: 1.6; stroke-dasharray: 46 16 8 16; animation: intro-spin 3.4s linear infinite reverse; }
+  overflow: visible; fill: none; stroke: var(--hud); stroke-width: 1; will-change: transform;
+  transition: transform .7s cubic-bezier(.2, .9, .2, 1); }
+#intro .reticle .spin { transform-box: view-box; transform-origin: 50% 50%; }
+#intro .r1 circle { stroke-dasharray: 2 7; }
+#intro .r1 { animation: intro-spin 7s linear infinite; }
+#intro .r2 circle { stroke-width: 1.6; stroke-dasharray: 46 16 8 16; }
+#intro .r2 { animation: intro-spin 3.4s linear infinite reverse; }
 #intro .r3 { stroke-opacity: .45; stroke-dasharray: 1 3; }
 #intro .dot { fill: var(--hud); stroke: none; }
 @keyframes intro-spin { to { transform: rotate(360deg); } }
 #intro.lock .reticle { transform: scale(.32); }
-#intro.lock .reticle * { stroke: var(--trusted); }
+#intro.lock .reticle circle, #intro.lock .reticle path { stroke: var(--trusted); }
 #intro.lock .dot { fill: var(--trusted); }
-#intro .ping { position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%);
-  border: 1.5px solid var(--trusted); border-radius: 50%; opacity: 0;
-  box-shadow: 0 0 12px rgba(66, 214, 194, .6), inset 0 0 8px rgba(66, 214, 194, .4); }
-#intro.lock .ping { animation: intro-ping 1.5s cubic-bezier(.1, .6, .3, 1) both; }
-#intro.lock .ping.p2 { animation-delay: .35s; }
-/* grow the ring rather than scale it, so its line stays thin */
-@keyframes intro-ping { 0% { width: 10px; height: 10px; opacity: 1; } 100% { width: 620px; height: 620px; opacity: 0; } }
+/* the arrival ping: an SVG-free ring that grows by scale; a fixed outline width keeps it thin */
+#intro .ping { position: absolute; left: 50%; top: 50%; width: 600px; height: 600px; margin: -300px 0 0 -300px;
+  border-radius: 50%; opacity: 0; will-change: transform, opacity;
+  box-shadow: inset 0 0 0 1.5px rgba(66, 214, 194, .9), 0 0 18px rgba(66, 214, 194, .25); }
+#intro.lock .ping { animation: intro-ping 1.4s cubic-bezier(.1, .6, .3, 1) both; }
+#intro.lock .ping.p2 { animation-delay: .32s; }
+@keyframes intro-ping { 0% { transform: scale(.02); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
 #intro .lines { position: absolute; left: 20px; top: 16px; text-shadow: 0 0 8px rgba(127, 163, 173, .55); }
 #intro .lines div { white-space: pre; }
 #intro .lines div::before { content: "> "; color: var(--hud-dim); }

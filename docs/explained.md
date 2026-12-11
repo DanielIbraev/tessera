@@ -102,7 +102,9 @@ flagged about 19 seconds after it appears.
 When the page opens, the panels power on one after another and the map flies from the
 whole Earth down to the site the sensors watch, the origin in `config/site.json`. Once the
 Raspberry Pis are on campus and that file has campus coordinates, it lands on campus. It
-takes about five seconds; Esc or the Skip button ends it early.
+takes about five seconds; Esc or the Skip button ends it early. To keep it smooth, the
+animation starts while the map engine is still downloading, only uses effects the graphics
+card handles on its own, and the heavier 3D buildings load after the camera lands.
 
 The screen is one dark console in three columns with a strip along the bottom. Color only
 ever means status: teal is trusted, amber is still checking, red is a suspected fake, gray
@@ -122,8 +124,10 @@ real recording of aircraft from a public feed, the same settings raised no false
 3.75 hours of tracking (docs/results/real-traffic.md).
 
 Top bar: the logo, where the data comes from (Simulation, Replay or Live), the data clock
-in UTC, one chip per sensor showing whether it's alive and how many messages a second it
-sends, how many milliseconds the last fusion step took, the Privacy button, the unit
+in UTC, an Alerts counter that turns red when any plane is a suspect (click it to list
+them), one chip per sensor showing whether it's alive and how many messages a second it
+sends, how many milliseconds the last fusion step took with a one-minute sparkline, the
+Privacy button, the unit
 switch (feet and knots, or meters and km/h), and the connection light. Everything with a
 number or a label uses one monospace font, the same on the map as in the panels.
 Click a sensor chip to see its message rate over the last five minutes and, for the
@@ -171,7 +175,9 @@ Middle: the map.
   Layers menu to turn any of the above on or off.
 
 Right column, when nothing is selected: an overview of the whole picture.
-- A radar-style scope: every track by distance and direction from campus, north up.
+- A radar-style scope: every track by distance and direction from campus, north up, with
+  fading dots for where each one was over the last minute. Selecting a plane draws its
+  range and bearing. The turning sweep is just for looks.
 - Four headline numbers: how many tracks, what share are trusted, how long the server
   took to process the last update, and how many messages per second are coming in.
 - A histogram of trust scores. A healthy sky piles up on the right.
@@ -188,8 +194,11 @@ you point at in an interview. Bars to the right are evidence the plane is real, 
 left are evidence it's fake, so the system shows which measurements disagree instead of
 just saying "fake". Follow keeps the map on that plane.
 
-Bottom strip: the last fifteen minutes of alerts on a timeline (one lane each for spoofs,
-cleared alerts, zone entries and unknown objects) and the same alerts as a list. Click
+Bottom strip: the last fifteen minutes on a timeline. The top band shows how many planes
+were trusted, checking, unidentified or suspect at each moment. Below it, one lane each
+for spoofs, cleared alerts, zone entries and unknown objects, with a count per lane; each
+spoof is a red bar that runs from when the plane was flagged until it was cleared, so you
+can see how long it was suspect. The same alerts are listed on the right. Click
 either to jump to that plane. In the simulator and in replays there's also Pause and a
 speed control (1× up to 30×), and a Sim truth button that tags the planes that were the
 injected fakes, so you can see what the system caught and what it missed.
