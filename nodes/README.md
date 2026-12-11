@@ -55,10 +55,15 @@ only: nothing here ever transmits on the aircraft or drone frequencies.
 5. **Point it at the broker.** Create `/home/pi/tessera/.env` (never commit it):
    ```
    MQTT_HOST=<laptop's Tailscale name or 100.x.y.z address>
-   MQTT_PORT=1883
-   MQTT_USER=<if the broker uses a password>
-   MQTT_PASSWORD=<if the broker uses a password>
+   MQTT_PORT=8883                  # 1883 without TLS
+   MQTT_USER=<this Pi's user, from config/mosquitto/credentials.txt on the laptop>
+   MQTT_PASSWORD=<its password, same file>
+   MQTT_TLS_CA=/home/pi/tessera/ca.crt   # a copy of the laptop's config/mosquitto/certs/ca.crt
+   TESSERA_NODE_KEY=<from `python -m server.common.signing new-key <sensor ids>` on the laptop>
    ```
+   The broker only accepts this Pi's user on its own sensor topics, and with keys on file
+   the server refuses any detection without a valid signature. docs/first-day.md has the
+   laptop side.
 
 ## ADS-B Pi
 
