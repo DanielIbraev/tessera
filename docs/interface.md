@@ -64,8 +64,9 @@ so it never rests on color alone:
 | Basemap | with no `CESIUM_ION_TOKEN` in `.env`: dimmed OpenStreetMap streets. With a token: Cesium ion satellite imagery, world terrain and grey 3D OSM buildings | nothing |
 | Photoreal 3D | only offered in Layers when there is a token; off by default. Google's photorealistic 3D tiles through Cesium ion, loaded the first time it is ticked (they count against the ion account's quota). Replaces the imagery, terrain and grey buildings while on | toggle in Layers. Privacy mode hides it like the rest of the basemap |
 | Home button | the site origin | flies back to the default view |
+| Zoom in / Zoom out buttons | nothing | zoom toward the middle of the map (also the `+` and `-` keys, the mouse wheel, a trackpad pinch, or right-drag). The camera stays between 30 m and 1,500 km up |
 | North button | camera heading; the arrow rotates with the map | turns the map back to north-up |
-| 3D / 2D button | current scene mode | switches between the tilted 3D view and a flat 2D map |
+| 3D / 2D button | current scene mode | switches between the tilted 3D view and a flat 2D map. The flat map hides the 3D buildings and Photoreal 3D, which can't be drawn flat |
 | Layers button | your choices, saved in the browser | opens the list of toggles above |
 | Note at top | shows only while paused, following a track, or in privacy mode | tells you how to resume, unfollow or leave privacy mode |
 | Privacy badge | privacy mode is on | nothing |
@@ -99,7 +100,7 @@ For a track:
 | Follow / Zoom to | the selected track | Follow keeps the camera on it until you press Unfollow; Zoom flies to it once |
 | Kinematics | altitude, ground speed, heading, vertical rate, range and bearing from the site, position accuracy, time since the last update | nothing |
 | Trust chart | `GET /api/tracks/{id}/history`, sampled every 2 s of data time for 5 min, with lines at 10% and 90% | hover reads off the value at any time |
-| Trust checks | the four evidence scores (signal strength, movement, altitude, camera). Bars to the right support "real", bars to the left point to spoof, "n/a" when a check had nothing to compare | hover explains the check |
+| Trust checks | the four evidence scores (signal strength, movement, altitude, camera). Bars to the right support "real", bars to the left point to spoof, "n/a" when a check had nothing to compare. Below 90% trust, when one check counts strongly against the track (-2 or worse), a "Main reason" line says what it found in plain English | hover explains the check |
 | Threat | each reason with the points it adds; they sum to the score | nothing |
 | Altitude chart | same history endpoint | hover reads off the value |
 | Identity | for drones the Remote ID serial, its ID type and aircraft type; for aircraft the emitter category and squawk (7500, 7600 and 7700 are spelled out); then which sensors see it, which zones it's in, and the sim truth when that's on. Operator or pilot location is never decoded or shown | nothing |
@@ -133,3 +134,4 @@ For a sensor:
 | Esc | clear the search text, then close the layers menu, then clear the selection |
 | Space | pause or resume playback |
 | `P` | privacy mode on or off |
+| `+` / `-` | zoom the map in or out |

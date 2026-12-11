@@ -41,6 +41,15 @@ def create_app(state: AppState, lifespan=None) -> FastAPI:
     app = FastAPI(title="Tessera", lifespan=lifespan)
     app.state.tessera = state
 
+    @app.middleware("http")
+    async def always_fresh(request, call_next):
+        # The console is a few small files that change often while it's being built:
+        # make the browser check for a newer copy every load instead of running an old one.
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     @app.get("/")
     def index():
         return FileResponse(WEB / "index.html")

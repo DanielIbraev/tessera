@@ -23,6 +23,13 @@ const CHECKS = [
   ["altitude", "Altitude", "Do its two altitude readings agree the way other planes' do?"],
   ["camera", "Camera", "Does the camera see it where it says it is?"],
 ];
+// The plain-English reason shown when a check is what pulls a track's trust down.
+const CHECK_REASON = {
+  signal_strength: "its signal is far louder or weaker than an aircraft that far away should be, as if it were broadcast from somewhere else",
+  kinematics: "its reported positions jump in ways a real aircraft can't fly",
+  altitude: "its two altitude readings disagree far more than other aircraft's around it",
+  camera: "the camera looked where it claims to be and saw nothing there",
+};
 const EVENT_KINDS = [["spoof_suspected", "Spoof"], ["cleared", "Cleared"], ["geofence", "Zone"], ["unidentified", "Unknown"]];
 const EVENT_COLOR = { spoof_suspected: COLOR.suspect, cleared: COLOR.trusted, geofence: COLOR.zone, unidentified: COLOR.checking };
 const LAYERS = [
@@ -69,6 +76,7 @@ const S = {
   history: null, historyFor: null, historyAt: 0,
   chartHover: {},         // chart key -> time under the mouse, so it survives re-renders
   privacy: false, masks: [], buildings: null, photoreal: null,
+  flat: false,            // true in the 2D map and while morphing into it
   scopeIdx: +(localStorage.getItem("tessera.scope") || 3),  // which range ring the scope reaches
   reachKey: "", reachEnts: [], selEnts: null,
 };
@@ -230,6 +238,7 @@ async function init() {
     try { S.buildings = v.scene.primitives.add(await Cesium.createOsmBuildingsAsync()); } catch (e) { console.warn(e); }
   }
   S.masks = S.cfg.privacy_masks || [];
+  setupCamera();
   v.scene.postRender.addEventListener(placeBlocks);
   bindMap();
   bindControls();
@@ -237,6 +246,58 @@ async function init() {
   makeSelectionOverlays();
   renderAll();
   connect();
+}
+
+// Zoom: mouse wheel, trackpad pinch (browsers send it as ctrl + wheel, which Cesium
+// ignores by default), right-drag, the + and - buttons or keys. The limits keep the
+// camera above the rooftops and within the region, so it can't end up inside the Earth
+// or millions of km out where Cesium's maths breaks down.
+const EYE_MIN_M = 30, EYE_MAX_M = 1500000;
+function setupCamera() {
+  const v = S.viewer, ssc = v.scene.screenSpaceCameraController, T = Cesium.CameraEventType;
+  ssc.minimumZoomDistance = EYE_MIN_M;
+  ssc.maximumZoomDistance = EYE_MAX_M;
+  ssc.zoomEventTypes = [T.RIGHT_DRAG, T.WHEEL, T.PINCH,
+    { eventType: T.WHEEL, modifier: Cesium.KeyboardEventModifier.CTRL }];
+  const canvas = v.scene.canvas;
+  canvas.addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });  // not the page
+  // a wheel over a data block zooms the map under it
+  $("blocks").addEventListener("wheel", (e) => {
+    e.preventDefault();
+    canvas.dispatchEvent(new WheelEvent("wheel", e));
+  }, { passive: false });
+  // Safety net: if the camera ever ends up somewhere meaningless, go back to the site view
+  // instead of letting Cesium stop rendering.
+  v.scene.preRender.addEventListener(() => {
+    const c = v.camera, h = c.positionCartographic.height;
+    if (!S.site || v.scene.mode === Cesium.SceneMode.MORPHING) return;
+    // (the start-up view is about 20,000 km out, so only far beyond that counts as lost)
+    if (!Number.isFinite(h) || !Number.isFinite(c.heading) || h > 50000000) {
+      console.warn("Map camera was lost; back to the site view");
+      if (v.trackedEntity) v.trackedEntity = undefined;
+      homeView(0);
+    }
+  });
+}
+
+// Zoom by a share of the current height, toward the middle of the screen.
+function zoomStep(dir) {
+  const v = S.viewer, c = v.camera;
+  stopFollow();
+  if (is2D()) {
+    const h = c.positionCartographic.height;
+    const next = Math.min(EYE_MAX_M, Math.max(EYE_MIN_M * 10, h * (dir > 0 ? 0.5 : 2)));
+    c.zoomIn(h - next);
+    return;
+  }
+  const canvas = v.scene.canvas;
+  const ray = c.getPickRay(new Cesium.Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2));
+  const hit = v.scene.pickPositionSupported && v.scene.pickPosition(new Cesium.Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2))
+    || v.scene.globe.pick(ray, v.scene);
+  const dist = hit ? Cesium.Cartesian3.distance(c.positionWC, hit) : c.positionCartographic.height;
+  const h = c.positionCartographic.height;
+  if (dir > 0) c.zoomIn(Math.min(dist * 0.5, Math.max(0, h - EYE_MIN_M)));
+  else c.zoomOut(Math.min(dist, Math.max(0, EYE_MAX_M - h)));
 }
 
 function bindMap() {
@@ -327,14 +388,21 @@ function bindControls() {
   // map controls
   $("btn-home").addEventListener("click", () => { stopFollow(); homeView(1.2); renderInspector(); renderNote(); });
   $("btn-north").addEventListener("click", northUp);
+  $("btn-zin").addEventListener("click", () => zoomStep(1));
+  $("btn-zout").addEventListener("click", () => zoomStep(-1));
   $("btn-dim").addEventListener("click", () => {
     const scene = S.viewer.scene;
     stopFollow();
-    if (scene.mode === Cesium.SceneMode.SCENE3D) scene.morphTo2D(0.8);
-    else scene.morphTo3D(0.8);
+    if (scene.mode === Cesium.SceneMode.SCENE3D) {
+      S.flat = true;
+      applyBasemap();  // 3D models can't be flattened, so hide them before the morph starts
+      scene.morphTo2D(0.8);
+    } else scene.morphTo3D(0.8);
   });
   S.viewer.scene.morphComplete.addEventListener(() => {
     $("btn-dim").querySelector("span").textContent = is2D() ? "2D" : "3D";
+    S.flat = S.viewer.scene.mode !== Cesium.SceneMode.SCENE3D;
+    applyBasemap();
     restyleAll();
     homeView(0);
   });
@@ -402,6 +470,9 @@ function bindControls() {
       else { if (typing) e.target.blur(); select(null); }
     } else if (e.key === " " && !typing && S.playback) { e.preventDefault(); $("btn-play").click(); }
     else if ((e.key === "p" || e.key === "P") && !typing && !e.metaKey && !e.ctrlKey) setPrivacy(!S.privacy);
+    else if ((e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_") && !typing && !e.metaKey && !e.ctrlKey) {
+      zoomStep(e.key === "+" || e.key === "=" ? 1 : -1);
+    }
     else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !typing && S.visible.length) {
       e.preventDefault();
       const i = S.sel && S.sel.kind === "track" ? S.visible.indexOf(S.sel.id) : -1;
@@ -550,10 +621,11 @@ function applyLayers() {
 // Which ground to draw: the flat imagery with grey OSM buildings, or Google's photoreal
 // 3D tiles. The photoreal tiles already contain the ground, so the globe is hidden under
 // them. They load only the first time they are switched on, to save quota. Privacy mode
-// hides both, so a screenshot can't be placed on a real map.
+// hides both, so a screenshot can't be placed on a real map. The flat 2D map hides both
+// too: Cesium can't project 3D models into 2D and stops rendering if it tries.
 async function applyBasemap() {
   const v = S.viewer;
-  const photo = !!(S.cfg.cesium_token && S.layers.photoreal) && !S.privacy;
+  const photo = !!(S.cfg.cesium_token && S.layers.photoreal) && !S.privacy && !S.flat;
   if (photo && !S.photoreal) {
     S.photoreal = "loading";
     try {
@@ -574,7 +646,7 @@ async function applyBasemap() {
   if (S.photoreal) S.photoreal.show = photo;
   v.scene.globe.show = !photo;
   for (let i = 0; i < v.imageryLayers.length; i++) v.imageryLayers.get(i).show = !S.privacy;
-  if (S.buildings) S.buildings.show = !photo && !S.privacy;
+  if (S.buildings) S.buildings.show = !photo && !S.privacy && !S.flat;
 }
 
 // ---------- map overlays ----------
@@ -1233,6 +1305,7 @@ function placeBlocks() {
 // What the map camera is doing, under the range readout.
 function updateView() {
   const c = S.viewer.camera;
+  if (S.viewer.scene.mode === Cesium.SceneMode.MORPHING) { $("view-info").textContent = "VIEW switching"; return; }
   $("view-info").textContent = `VIEW ${is2D() ? "2D" : "3D"}  HDG ${bearingText(Cesium.Math.toDegrees(c.heading))}  EYE ${fmt("rng", c.positionCartographic.height)}`;
 }
 
@@ -1313,7 +1386,7 @@ function upsertTrack(t) {
       positions: new Cesium.CallbackProperty(() => {
         const p = deadReckon(rec, 0);
         const c = Cesium.Cartographic.fromCartesian(p);
-        return [p, Cesium.Cartesian3.fromRadians(c.longitude, c.latitude, S.groundHeight)];
+        return c ? [p, Cesium.Cartesian3.fromRadians(c.longitude, c.latitude, S.groundHeight)] : [p, p];
       }, false) } });
     S.tracks.set(t.id, rec);
   }
@@ -1706,6 +1779,11 @@ function trackInspector(t) {
     const axis = el("div", "why-axis");
     axis.append(el("span"), el("span", null, "◂ spoof"), el("span", null, "real ▸"), el("span"));
     trust.append(why, axis);
+    // the check that counts most against it, in words (only once it really counts)
+    const [worstKey, worst] = Object.entries(t.trust.why).sort((a, b) => a[1] - b[1])[0] || [];
+    if (t.trust.p_genuine < 0.9 && worst <= -2 && CHECK_REASON[worstKey]) {
+      trust.append(el("p", `note${t.trust.alert ? " warn" : ""}`, `Main reason: ${CHECK_REASON[worstKey]}.`));
+    }
     if (t.trust.integrity_degraded) trust.append(el("p", "note warn", "The aircraft reports degraded position integrity (low NIC or NACp)."));
   } else {
     trust.append(el("p", "note", "No broadcast to check: this contact has no ID."));

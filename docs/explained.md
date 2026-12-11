@@ -104,6 +104,18 @@ ever means status: teal is trusted, amber is still checking, red is a suspected 
 means the thing has no ID. Every element is either live data or a button that does
 something; [docs/interface.md](interface.md) lists them all.
 
+What makes something a "suspect": every plane starts at 95% likely real, and four checks
+move that up or down as messages arrive. Signal strength: is it as loud as a plane that far
+away should be? Movement: does it fly like a real aircraft? Altitude: do its two altitude
+readings agree the way nearby planes' do? Camera: when it says it's in the camera's view,
+does the camera see it? Below 10% it's flagged red as a suspected spoof (and stays red until
+it climbs back above 50%, so it doesn't flicker), above 90% it's trusted, and in between it's
+amber, still being checked. Click a suspect and the inspector
+says, in a sentence, which check counted most against it. In the simulation the red ones
+are fakes the simulator injects on purpose (Sim truth in the top bar shows which). On a
+real recording of aircraft from a public feed, the same settings raised no false alarms in
+3.75 hours of tracking (docs/results/real-traffic.md).
+
 Top bar: the logo, where the data comes from (Simulation, Replay or Live), the data clock
 in UTC, one chip per sensor showing whether it's alive and how many messages a second it
 sends, how many milliseconds the last fusion step took, the Privacy button, the unit
